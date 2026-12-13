@@ -109,9 +109,9 @@ class OndaCoreUnitTest {
     @Test
     fun switchVideoByDirectionHonorsNormalAndUpBingeOrder() {
         val cards = listOf(
-            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV1", title = "V1"),
-            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV2", title = "V2"),
-            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV3", title = "V3")
+            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV1", title = "V1", coverUrl = "", authorName = "UP"),
+            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV2", title = "V2", coverUrl = "", authorName = "UP"),
+            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV3", title = "V3", coverUrl = "", authorName = "UP")
         )
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
         val ui = com.poixtig.onda.ui.player.OndaPlayerUiState(cards, 1, scope)
