@@ -17,16 +17,60 @@ import kotlinx.coroutines.launch
 /**
  * Decoupled TV D-Pad & remote key router for [OndaPlayerScreen] (Scheme 1A):
  *  - Normal / PGC full-screen:
- *      - DOWN  -> open semi-transparent bottom control / episodes / Up-Next bar WITHOUT pausing (5s auto-hide)
- *      - UP    -> slide out right-side comment drawer WITHOUT pausing
+ *      - DOWN short -> immediately open bottom control / episodes / Up-Next bar WITHOUT pausing (5s auto-hide)
+ *      - DOWN long (480ms) / CH- / MEDIA_NEXT -> switch to next video cleanly without mis-triggers
+ *      - UP short -> immediately slide out right-side comment drawer WITHOUT pausing
+ *      - UP long (480ms) / CH+ / MEDIA_PREVIOUS -> switch to previous video cleanly without mis-triggers
  *      - LEFT / RIGHT -> Unified Adaptive Linear Seek Engine (1s tap, >220ms linear ramp with 3 hard locks)
  *      - OK short -> toggle play/pause + show bottom bar (or restart from 0 when resume toast visible)
  *      - OK long  -> triple-like charge (一键三连)
  *      - MENU -> bottom-docked frosted glass settings bar
  *      - BACK -> strict single-layer dismiss + focus restore
  *  - Live room full-screen:
- *      - UP / DOWN -> switch previous / next live room
+ *      - UP / DOWN / CH+ / CH- -> switch previous / next live room immediately
  */
+internal fun switchVideoByDirection(
+    next: Boolean,
+    ui: OndaPlayerUiState,
+    settings: OndaSettings,
+    fromUpSpace: Boolean
+) {
+    if (ui.curCard?.isLive == true) {
+        if (next) {
+            if (ui.currentIdx + 1 < ui.queue.size) {
+                ui.activeEpIdx = 0
+                ui.currentIdx++
+            } else {
+                ui.showToast("已是最后一台直播")
+            }
+        } else {
+            if (ui.currentIdx > 0) {
+                ui.activeEpIdx = 0
+                ui.currentIdx--
+            } else {
+                ui.showToast("已是第一台直播")
+            }
+        }
+        return
+    }
+    val moveForwardInQueue = if (fromUpSpace && settings.upBingeMode == UpBingeMode.ASCENDING) !next else next
+    if (moveForwardInQueue) {
+        if (ui.currentIdx + 1 < ui.queue.size) {
+            ui.activeEpIdx = 0
+            ui.currentIdx++
+        } else {
+            ui.showToast(if (fromUpSpace) "已是已加载的最早投稿" else "正在加载更多推荐...")
+        }
+    } else {
+        if (ui.currentIdx > 0) {
+            ui.activeEpIdx = 0
+            ui.currentIdx--
+        } else {
+            ui.showToast(if (fromUpSpace && settings.upBingeMode == UpBingeMode.ASCENDING) "已是该 UP 主最新一条" else "已是第一条视频")
+        }
+    }
+}
+
 internal fun handleOndaPlayerKeyEvent(
     ev: ComposeKeyEvent,
     ui: OndaPlayerUiState,
@@ -139,79 +183,77 @@ internal fun handleOndaPlayerKeyEvent(
         }
     }
 
-    // Scheme 1A + Double-Tap (260ms window): Full-screen UP / DOWN
-    if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+    // Dedicated Channel / Media Next-Previous keys (zero mis-trigger)
+    if (code == KeyEvent.KEYCODE_CHANNEL_DOWN || code == KeyEvent.KEYCODE_MEDIA_NEXT ||
+        code == KeyEvent.KEYCODE_CHANNEL_UP || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS
+    ) {
         if (ui.hasAnyOverlayOpen()) {
             ui.cancelPendingUdTap()
             return false
         }
         if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) {
-            val isLive = ui.curCard?.isLive == true
-            if (isLive) {
-                // Live rooms keep immediate single-tap UP/DOWN channel zapping
+            ui.cancelPendingUdTap()
+            val next = (code == KeyEvent.KEYCODE_CHANNEL_DOWN || code == KeyEvent.KEYCODE_MEDIA_NEXT)
+            switchVideoByDirection(next = next, ui = ui, settings = settings, fromUpSpace = fromUpSpace)
+        }
+        return true
+    }
+
+    // Scheme 1A + Long-Press (480ms): Full-screen UP / DOWN
+    // Short tap opens overlays immediately on KeyUp (0ms delay); long press switches prev/next video cleanly.
+    if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+        if (ui.hasAnyOverlayOpen()) {
+            ui.cancelPendingUdTap()
+            return false
+        }
+        val isLive = ui.curCard?.isLive == true
+        if (isLive) {
+            if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) {
                 ui.cancelPendingUdTap()
-                if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    if (ui.currentIdx + 1 < ui.queue.size) {
-                        ui.activeEpIdx = 0
-                        ui.currentIdx++
-                    } else {
-                        ui.showToast("已是最后一台直播")
-                    }
-                } else {
-                    if (ui.currentIdx > 0) {
-                        ui.activeEpIdx = 0
-                        ui.currentIdx--
-                    } else {
-                        ui.showToast("已是第一台直播")
-                    }
-                }
-            } else if (ui.pendingUdKeyCode == code && ui.udSingleTapJob?.isActive == true) {
-                // Double-tap within 260ms: switch next / previous video cleanly without flashing overlays
+                switchVideoByDirection(
+                    next = (code == KeyEvent.KEYCODE_DPAD_DOWN),
+                    ui = ui,
+                    settings = settings,
+                    fromUpSpace = fromUpSpace
+                )
+            }
+            return true
+        }
+        if (ev.type == KeyEventType.KeyDown) {
+            if (ev.nativeKeyEvent.repeatCount == 0) {
                 ui.cancelPendingUdTap()
-                if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    if (fromUpSpace && settings.upBingeMode == UpBingeMode.ASCENDING) {
-                        if (ui.currentIdx > 0) {
-                            ui.activeEpIdx = 0
-                            ui.currentIdx--
-                        } else ui.showToast("已是该 UP 主最新一条")
-                    } else {
-                        if (ui.currentIdx + 1 < ui.queue.size) {
-                            ui.activeEpIdx = 0
-                            ui.currentIdx++
-                        } else ui.showToast(if (fromUpSpace) "已是已加载的最早投稿" else "正在加载更多推荐...")
-                    }
-                } else {
-                    if (fromUpSpace && settings.upBingeMode == UpBingeMode.ASCENDING) {
-                        if (ui.currentIdx + 1 < ui.queue.size) {
-                            ui.activeEpIdx = 0
-                            ui.currentIdx++
-                        } else ui.showToast("已是已加载的最早投稿")
-                    } else {
-                        if (ui.currentIdx > 0) {
-                            ui.activeEpIdx = 0
-                            ui.currentIdx--
-                        } else ui.showToast("已是第一条视频")
-                    }
-                }
-            } else {
-                // First tap: wait 180ms; if no second tap arrives, trigger Scheme 1A overlay
-                ui.cancelPendingUdTap()
-                ui.pendingUdKeyCode = code
-                ui.udSingleTapJob = scope.launch {
-                    delay(180L)
-                    ui.pendingUdKeyCode = 0
-                    ui.udSingleTapJob = null
+                ui.udDownKeyCode = code
+                ui.udConsumedAsLongPress = false
+                ui.udHoldJob = scope.launch {
+                    delay(480L)
+                    ui.udConsumedAsLongPress = true
+                    ui.udDownKeyCode = 0
+                    ui.udHoldJob = null
                     if (ui.hasAnyOverlayOpen() || ui.curCard?.isLive == true) return@launch
-                    if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
-                        ui.currentPosMs = playerHost.exoPlayer.currentPosition.coerceAtLeast(0L)
-                        ui.bufferedPosMs = playerHost.exoPlayer.bufferedPosition.coerceAtLeast(0L)
-                        ui.pauseBarTouchNonce++
-                        ui.pausedBarVisible = true
-                    } else {
-                        ui.commentDrawerOpen = true
-                    }
+                    switchVideoByDirection(
+                        next = (code == KeyEvent.KEYCODE_DPAD_DOWN),
+                        ui = ui,
+                        settings = settings,
+                        fromUpSpace = fromUpSpace
+                    )
                 }
             }
+            return true
+        } else if (ev.type == KeyEventType.KeyUp) {
+            if (ui.udDownKeyCode != code) return false
+            val consumed = ui.udConsumedAsLongPress
+            ui.cancelPendingUdTap()
+            if (!consumed && !ui.hasAnyOverlayOpen()) {
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    ui.currentPosMs = playerHost.exoPlayer.currentPosition.coerceAtLeast(0L)
+                    ui.bufferedPosMs = playerHost.exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                    ui.pauseBarTouchNonce++
+                    ui.pausedBarVisible = true
+                } else {
+                    ui.commentDrawerOpen = true
+                }
+            }
+            return true
         }
         return true
     }

@@ -186,7 +186,7 @@ class OndaPlayerHost(
         .setBufferDurationsMs(
             if (isLowMemoryTier) 6_000 else 8_000,
             if (isLowMemoryTier) 16_000 else 22_000,
-            if (isLowMemoryTier) 350 else 400,
+            if (isLowMemoryTier) 250 else 300,
             if (isLowMemoryTier) 1_000 else 1_100
         )
         .setTargetBufferBytes((if (isLowMemoryTier) 12 else 16) * 1024 * 1024)

@@ -56,8 +56,10 @@ import com.poixtig.onda.ui.theme.LocalOndaPalette
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -508,14 +510,24 @@ fun OndaPlayerScreen(
         ui.steinChoiceOverlayOpen = false
         ui.steinSwitching = false
 
+        // Wait for first frame (with bounded fallback) before launching non-critical network requests
+        suspend fun awaitFirstFrame(timeoutMs: Long = 1_400L) {
+            if (!playerHost.state.value.firstFrameRendered) {
+                withTimeoutOrNull(timeoutMs) {
+                    playerHost.state.first { it.firstFrameRendered }
+                }
+            }
+        }
+
         if (!card.isLive) {
             liveDanmakuClient.stop()
             val eBvid = d?.bvid?.ifBlank { card.bvid } ?: card.bvid
             val eAid = d?.aid ?: card.aid
             scope.launch {
-                delay(350L)
+                awaitFirstFrame(1_200L)
                 if (ui.activeCid != targetCid) return@launch
-                val ck = app.preferences.settings.value.buildCookieHeader()
+                val liveSet = app.preferences.settings.value
+                val ck = liveSet.buildCookieHeader()
                 val meta = BiliPlayerExtras.fetchPlayerV2Meta(app.httpClient, eBvid, eAid, targetCid, ck)
                 if (ui.activeCid == targetCid) {
                     ui.chapters = meta.chapters
@@ -524,8 +536,10 @@ fun OndaPlayerScreen(
                     val firstSub = meta.subtitles.firstOrNull()
                     if (firstSub != null) {
                         ui.subtitleTrackLabel = firstSub.lanDoc
-                        val cues = BiliPlayerExtras.fetchSubtitleCues(app.httpClient, firstSub.url)
-                        if (ui.activeCid == targetCid) ui.subtitleCues = cues
+                        if (app.preferences.settings.value.subtitleEnabled) {
+                            val cues = BiliPlayerExtras.fetchSubtitleCues(app.httpClient, firstSub.url)
+                            if (ui.activeCid == targetCid) ui.subtitleCues = cues
+                        }
                     }
                     if (meta.graphVersion > 0L) {
                         ui.isInteractiveVideo = true
@@ -538,21 +552,25 @@ fun OndaPlayerScreen(
                 }
             }
             scope.launch {
-                delay(600L)
+                awaitFirstFrame(1_500L)
+                delay(150L)
                 if (ui.activeCid != targetCid) return@launch
                 val ck = app.preferences.settings.value.buildCookieHeader()
                 val ot = BiliPlayerExtras.fetchOnlineTotal(app.httpClient, eBvid, targetCid, ck)
                 if (ui.activeCid == targetCid && ot.isNotBlank()) ui.onlineTotal = ot
             }
             if (!card.isPgc && eBvid.isNotBlank()) {
-                scope.launch {
-                    delay(500L)
-                    if (ui.activeCid != targetCid) return@launch
-                    val segs = BiliPlayerExtras.fetchSponsorSegments(app.httpClient, eBvid)
-                    if (ui.activeCid == targetCid) ui.sponsorSegments = segs
+                if (app.preferences.settings.value.sponsorBlockEnabled) {
+                    scope.launch {
+                        awaitFirstFrame(1_400L)
+                        if (ui.activeCid != targetCid) return@launch
+                        val segs = BiliPlayerExtras.fetchSponsorSegments(app.httpClient, eBvid)
+                        if (ui.activeCid == targetCid) ui.sponsorSegments = segs
+                    }
                 }
                 scope.launch {
-                    delay(800L)
+                    awaitFirstFrame(1_600L)
+                    delay(250L)
                     if (ui.activeCid != targetCid) return@launch
                     val ck = app.preferences.settings.value.buildCookieHeader()
                     val vs = BiliPlayerExtras.fetchVideoshot(app.httpClient, eBvid, targetCid, ck)
@@ -564,9 +582,12 @@ fun OndaPlayerScreen(
         val maskAid = d?.aid ?: card.aid
         val maskBvid = d?.bvid?.ifBlank { card.bvid } ?: card.bvid
         val isVerticalVideo = d != null && d.dimWidth > 0 && d.dimHeight > d.dimWidth
-        if (!isVerticalVideo && (maskAid > 0L || maskBvid.isNotBlank()) && targetCid > 0L) {
+        if (!isVerticalVideo && (maskAid > 0L || maskBvid.isNotBlank()) && targetCid > 0L &&
+            settings.danmakuEnabled && settings.danmakuAntiBlock
+        ) {
             scope.launch {
-                delay(900L)
+                awaitFirstFrame(1_400L)
+                delay(150L)
                 if (ui.activeCid != targetCid) return@launch
                 val ck = app.preferences.settings.value.buildCookieHeader()
                 val mUrl = BiliWebMaskRepo.fetchMaskUrl(app.httpClient, maskAid, targetCid, ck, maskBvid)
@@ -583,16 +604,17 @@ fun OndaPlayerScreen(
         }
 
         val initSeg = ((startMs / 360_000L).toInt() + 1).coerceAtLeast(1)
-        if (ui.inFlightDmSegs.add(initSeg)) {
+        if (settings.danmakuEnabled && ui.inFlightDmSegs.add(initSeg)) {
             scope.launch {
                 try {
-                    delay(350L)
+                    awaitFirstFrame(750L)
                     if (ui.activeCid != targetCid) return@launch
-                    val ck = app.preferences.settings.value.buildCookieHeader()
+                    val liveSet = app.preferences.settings.value
+                    val ck = liveSet.buildCookieHeader()
                     val segA = BiliDanmakuRepo.fetchSegment(app.httpClient, targetCid, initSeg, ck)
                     if (ui.activeCid == targetCid) {
                         ui.loadedDmSegs.add(initSeg)
-                        val fA = BiliDanmakuRepo.applyFilters(segA, settings.danmakuDedupMerge, settings.danmakuBlockColor, settings.danmakuAiLevel)
+                        val fA = BiliDanmakuRepo.applyFilters(segA, liveSet.danmakuDedupMerge, liveSet.danmakuBlockColor, liveSet.danmakuAiLevel)
                         ui.danmakuViewRef?.setTimeline(fA, startMs)
                     }
                 } finally {
@@ -601,13 +623,15 @@ fun OndaPlayerScreen(
             }
         }
         scope.launch {
-            delay(650L)
+            awaitFirstFrame(1_500L)
+            delay(200L)
             if (ui.activeCid != targetCid) return@launch
             ui.relatedVideos = app.apiClient.fetchRelatedVideos(card.bvid).getOrDefault(emptyList())
         }
         if (!card.isPgc && card.bvid.isNotBlank()) {
             scope.launch {
-                delay(650L)
+                awaitFirstFrame(1_500L)
+                delay(200L)
                 if (ui.activeCid != targetCid) return@launch
                 val rel = app.apiClient.fetchVideoRelation(card.bvid, d?.aid ?: card.aid)
                 if (ui.activeCid == targetCid) {
@@ -619,7 +643,8 @@ fun OndaPlayerScreen(
             val prewarmAid = d?.aid ?: card.aid
             if (prewarmAid > 0L) {
                 scope.launch {
-                    delay(1_200L)
+                    awaitFirstFrame(1_600L)
+                    delay(600L)
                     if (ui.activeCid != targetCid) return@launch
                     val cacheKey = prewarmAid to 3
                     if (ui.commentPageCache.containsKey(cacheKey)) return@launch
@@ -636,6 +661,16 @@ fun OndaPlayerScreen(
     // Sync danmaku config
     LaunchedEffect(settings.danmakuEnabled, playerState.isPlaying, settings.danmakuOpacity, playerState.playbackSpeed, settings.danmakuAreaRatio, settings.danmakuAntiBlock) {
         ui.danmakuViewRef?.updateConfig(settings.danmakuEnabled, playerState.isPlaying, settings.danmakuOpacity, playerState.playbackSpeed, settings.danmakuAreaRatio, settings.danmakuAntiBlock)
+    }
+
+    // Lazy-load subtitle cues if user enables subtitles after playback started
+    LaunchedEffect(settings.subtitleEnabled, ui.activeCid, ui.subtitleTracks) {
+        if (settings.subtitleEnabled && ui.subtitleCues.isEmpty() && ui.subtitleTracks.isNotEmpty()) {
+            val cidSnap = ui.activeCid
+            val track = ui.subtitleTracks.getOrNull(ui.activeSubtitleIdx) ?: ui.subtitleTracks.firstOrNull() ?: return@LaunchedEffect
+            val cues = BiliPlayerExtras.fetchSubtitleCues(app.httpClient, track.url)
+            if (ui.activeCid == cidSnap) ui.subtitleCues = cues
+        }
     }
 
     LaunchedEffect(ui.webMaskSession, settings.danmakuAntiBlock, settings.danmakuEnabled) {
@@ -690,7 +725,7 @@ fun OndaPlayerScreen(
                 }
             }
             val cidNow = ui.activeCid
-            if (cidNow > 0L) {
+            if (curSettings.danmakuEnabled && cidNow > 0L) {
                 val curSeg = ((posNow / 360_000L).toInt() + 1).coerceAtLeast(1)
                 val segPosMs = posNow % 360_000L
                 val targets = if (segPosMs >= 270_000L) listOf(curSeg, curSeg + 1) else listOf(curSeg)

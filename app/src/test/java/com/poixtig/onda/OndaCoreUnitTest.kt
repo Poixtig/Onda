@@ -105,4 +105,26 @@ class OndaCoreUnitTest {
         assertEquals(1, parsedZlib.size)
         assertTrue(parsedZlib[0].contains("666666"))
     }
+
+    @Test
+    fun switchVideoByDirectionHonorsNormalAndUpBingeOrder() {
+        val cards = listOf(
+            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV1", title = "V1"),
+            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV2", title = "V2"),
+            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV3", title = "V3")
+        )
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        val ui = com.poixtig.onda.ui.player.OndaPlayerUiState(cards, 1, scope)
+        val normalSettings = com.poixtig.onda.data.prefs.OndaSettings(
+            upBingeMode = com.poixtig.onda.data.prefs.UpBingeMode.ASCENDING
+        )
+
+        com.poixtig.onda.ui.player.switchVideoByDirection(next = true, ui = ui, settings = normalSettings, fromUpSpace = false)
+        assertEquals(2, ui.currentIdx)
+        com.poixtig.onda.ui.player.switchVideoByDirection(next = false, ui = ui, settings = normalSettings, fromUpSpace = false)
+        assertEquals(1, ui.currentIdx)
+
+        com.poixtig.onda.ui.player.switchVideoByDirection(next = true, ui = ui, settings = normalSettings, fromUpSpace = true)
+        assertEquals(0, ui.currentIdx)
+    }
 }

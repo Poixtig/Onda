@@ -98,13 +98,15 @@ class OndaPlayerUiState(
     var tripleChargeProgress by mutableFloatStateOf(-1f)
     var okConsumedAsLongPress by mutableStateOf(false)
     var okDownOnRoot by mutableStateOf(false)
-    var udSingleTapJob: Job? = null
-    var pendingUdKeyCode: Int = 0
+    var udHoldJob: Job? = null
+    var udDownKeyCode: Int = 0
+    var udConsumedAsLongPress: Boolean = false
 
     fun cancelPendingUdTap() {
-        udSingleTapJob?.cancel()
-        udSingleTapJob = null
-        pendingUdKeyCode = 0
+        udHoldJob?.cancel()
+        udHoldJob = null
+        udDownKeyCode = 0
+        udConsumedAsLongPress = false
     }
 
     var activeCid by mutableLongStateOf(0L)
