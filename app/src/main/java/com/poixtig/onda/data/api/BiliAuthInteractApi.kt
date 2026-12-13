@@ -7,23 +7,7 @@ import okhttp3.FormBody
 import org.json.JSONObject
 
 
-suspend fun BiliApiClient.addToWatchLater(bvid: String): Result<String> = withContext(Dispatchers.IO) {
-    runCatching {
-        val s = prefs.settings.value
-        if (!s.isLoggedIn || s.biliJct.isBlank()) throw IllegalStateException("请先扫码登录 B 站账号")
-        val form = okhttp3.FormBody.Builder()
-            .add("bvid", bvid)
-            .add("csrf", s.biliJct)
-            .build()
-        val req = baseReq("https://api.bilibili.com/x/v2/history/toview/add").post(form).build()
-        httpClient.newCall(req).execute().use { resp ->
-            val root = org.json.JSONObject(resp.body?.string().orEmpty())
-            val code = root.optInt("code", -1)
-            if (code == 0) "已加入「稍后再看」"
-            else throw IllegalStateException(root.optString("message").ifBlank { "加入失败 ($code)" })
-        }
-    }
-}
+
 
 
 suspend fun BiliApiClient.likeVideo(bvid: String, like: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {

@@ -7,9 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +40,6 @@ import com.poixtig.onda.data.prefs.OndaSettings
 import com.poixtig.onda.data.prefs.OndaUpdateChannel
 import com.poixtig.onda.data.prefs.QualityPref
 import com.poixtig.onda.data.prefs.ThemeMode
-import com.poixtig.onda.diag.OndaDiagnostics
 import com.poixtig.onda.ui.theme.LocalOndaPalette
 import com.poixtig.onda.update.OndaUpdateInfo
 import com.poixtig.onda.update.OndaUpdater

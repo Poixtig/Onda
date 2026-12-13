@@ -130,4 +130,12 @@ class OndaApp : Application(), ImageLoaderFactory {
                 .build()
         }
         .build()
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
+            OndaDiagnostics.log("Memory", "onTrimMemory level=$level cleared image memory cache")
+        }
+    }
 }

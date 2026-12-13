@@ -241,20 +241,6 @@ private fun BiliApiClient.fetchVideoCommentsLegacy(aid: Long, page: Int, mode: I
 }
 
 
-suspend fun BiliApiClient.fetchVideoComments(aid: Long, page: Int = 1): Result<Pair<List<BiliCommentItem>, Int>> = withContext(Dispatchers.IO) {
-    ensureBootstrap()
-    runCatching {
-        if (page == 1) {
-            val res = fetchVideoCommentsCursor(aid, "", 3).getOrThrow()
-            res.items to res.totalCount
-        } else {
-            val res = fetchVideoCommentsLegacy(aid, page, 3)
-            res.items to res.totalCount
-        }
-    }
-}
-
-
 suspend fun BiliApiClient.fetchCommentRepliesPaged(aid: Long, rootRpid: Long, page: Int = 1): Result<Pair<List<BiliCommentItem>, Int>> = withContext(Dispatchers.IO) {
     ensureBootstrap()
     runCatching {
@@ -295,7 +281,3 @@ suspend fun BiliApiClient.fetchCommentRepliesPaged(aid: Long, rootRpid: Long, pa
     }
 }
 
-
-suspend fun BiliApiClient.fetchCommentReplies(aid: Long, rootRpid: Long, page: Int = 1): Result<List<BiliCommentItem>> = withContext(Dispatchers.IO) {
-    fetchCommentRepliesPaged(aid, rootRpid, page).map { it.first }
-}

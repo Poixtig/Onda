@@ -130,15 +130,23 @@ class OndaDlnaCastReceiver(
             val ms = multicastSocket; multicastSocket = null
             val ss = serverSocket; serverSocket = null
             val ml = multicastLock; multicastLock = null
+            val prevPort = boundPort
             boundPort = 0
-            ioPool.execute {
-                runCatching { sendSsdpNotify("ssdp:byebye") }
-                runCatching { ms?.close() }
-                runCatching { ss?.close() }
-                runCatching { if (ml?.isHeld == true) ml.release() }
-                OndaDiagnostics.log("DLNA", "Stopped")
+            runCatching {
+                ioPool.execute {
+                    runCatching { sendSsdpNotify("ssdp:byebye", prevPort) }
+                    runCatching { ms?.close() }
+                    runCatching { ss?.close() }
+                    runCatching { if (ml?.isHeld == true) ml.release() }
+                    OndaDiagnostics.log("DLNA", "Stopped")
+                }
             }
         }
+    }
+
+    fun shutdown() {
+        stop()
+        runCatching { ioPool.shutdown() }
     }
 
     private fun runAliveAnnouncer() {
@@ -155,9 +163,9 @@ class OndaDlnaCastReceiver(
         }
     }
 
-    private fun sendSsdpNotify(nts: String) {
+    private fun sendSsdpNotify(nts: String, portOverride: Int = boundPort) {
         val ip = boundIp.ifBlank { findLanIpv4() }
-        val port = boundPort
+        val port = portOverride
         if (ip.isBlank() || port <= 0) return
         val location = "http://$ip:$port/description.xml"
         val group = InetAddress.getByName(SSDP_ADDR)

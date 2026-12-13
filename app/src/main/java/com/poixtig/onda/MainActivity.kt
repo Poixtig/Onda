@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
             DisposableEffect(Unit) {
-                onDispose { dlnaReceiver.stop() }
+                onDispose { dlnaReceiver.shutdown() }
             }
             LaunchedEffect(settings.dlnaCastEnabled) {
                 if (settings.dlnaCastEnabled) {

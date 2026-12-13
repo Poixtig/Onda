@@ -12,6 +12,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -207,6 +209,7 @@ object OndaUpdater {
         val dlClient = httpClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
             .build()
 
         val safeName = info.versionName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
@@ -230,26 +233,36 @@ object OndaUpdater {
                         error("非 APK 响应 ($ct)")
                     }
                     val body = resp.body ?: error("empty body")
-                    val total = body.contentLength().coerceAtLeast(1L)
+                    val total = body.contentLength()
                     var headerChecked = false
+                    val headerBytes = ByteArray(2)
+                    var headerFill = 0
                     body.byteStream().use { input ->
                         partFile.outputStream().use { output ->
                             val buf = ByteArray(32768)
                             var read = 0L
                             var lastPct = -1
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 val n = input.read(buf)
                                 if (n <= 0) break
-                                if (!headerChecked && n >= 2) {
-                                    if (buf[0] != 0x50.toByte() || buf[1] != 0x4B.toByte()) {
-                                        error("APK 文件头校验失败")
+                                if (!headerChecked) {
+                                    val need = minOf(2 - headerFill, n)
+                                    System.arraycopy(buf, 0, headerBytes, headerFill, need)
+                                    headerFill += need
+                                    if (headerFill == 2) {
+                                        if (headerBytes[0] != 0x50.toByte() || headerBytes[1] != 0x4B.toByte()) {
+                                            error("APK 文件头校验失败")
+                                        }
+                                        headerChecked = true
                                     }
-                                    headerChecked = true
                                 }
                                 output.write(buf, 0, n)
                                 read += n
-                                val pct = ((read * 100L) / total).toInt().coerceIn(0, 99)
-                                if (pct != lastPct) { lastPct = pct; onProgress(pct) }
+                                if (total > 0L) {
+                                    val pct = ((read * 100L) / total).toInt().coerceIn(0, 99)
+                                    if (pct != lastPct) { lastPct = pct; onProgress(pct) }
+                                }
                             }
                         }
                     }
@@ -264,8 +277,9 @@ object OndaUpdater {
                 }
             }
             if (r.isSuccess) return@withContext r
-            if (r.exceptionOrNull() is CancellationException) throw r.exceptionOrNull()!!
-            lastErr = r.exceptionOrNull() ?: lastErr
+            val ex = r.exceptionOrNull()
+            if (ex is CancellationException) throw ex
+            lastErr = ex ?: lastErr
             OndaDiagnostics.log("Update", "Download fail ${prefix.ifBlank { "direct" }}: ${lastErr.message?.take(60)}")
         }
         Result.failure(lastErr)

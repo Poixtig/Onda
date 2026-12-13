@@ -120,7 +120,6 @@ suspend fun BiliApiClient.fetchDynamicPaged(offset: String = ""): Result<Triple<
 }
 
 
-suspend fun BiliApiClient.fetchDynamic(): Result<List<BiliVideoCard>> = fetchDynamicPaged("").map { it.first }
 
 
 suspend fun BiliApiClient.removeFromWatchLater(aid: Long): Result<String> = withContext(Dispatchers.IO) {
@@ -181,7 +180,6 @@ suspend fun BiliApiClient.fetchHistoryPaged(maxOid: Long = 0L, viewAt: Long = 0L
 }
 
 
-suspend fun BiliApiClient.fetchHistory(): Result<List<BiliVideoCard>> = fetchHistoryPaged(0L, 0L).map { it.first }
 
 
 suspend fun BiliApiClient.fetchWatchLater(): Result<List<BiliVideoCard>> = withContext(Dispatchers.IO) {
@@ -193,45 +191,6 @@ suspend fun BiliApiClient.fetchWatchLater(): Result<List<BiliVideoCard>> = withC
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val list = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("list") ?: return@use emptyList()
             parseStandardVideoArray(list)
-        }
-    }
-}
-
-
-suspend fun BiliApiClient.fetchDefaultFavorites(): Result<List<BiliVideoCard>> = withContext(Dispatchers.IO) {
-    ensureBootstrap()
-    val mid = prefs.settings.value.dedeUserId
-    if (!prefs.settings.value.isLoggedIn || mid.isBlank()) return@withContext Result.failure(IllegalStateException("请先扫码登录查看收藏夹"))
-    runCatching {
-        val fUrl = "https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=$mid"
-        val mediaId = httpClient.newCall(baseReq(fUrl).get().build()).execute().use { resp ->
-            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("list")
-            arr?.optJSONObject(0)?.optLong("id", 0L) ?: 0L
-        }
-        if (mediaId <= 0L) return@runCatching emptyList()
-        val rUrl = "https://api.bilibili.com/x/v3/fav/resource/list?media_id=$mediaId&pn=1&ps=20&platform=web"
-        httpClient.newCall(baseReq(rUrl).get().build()).execute().use { resp ->
-            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("medias") ?: return@use emptyList()
-            val out = ArrayList<BiliVideoCard>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val bvid = o.optString("bvid")
-                if (bvid.isBlank()) continue
-                val upper = o.optJSONObject("upper")
-                val cnt = o.optJSONObject("cnt_info")
-                out.add(BiliVideoCard(
-                    bvid = bvid,
-                    aid = o.optLong("id", 0L),
-                    title = o.optString("title").cleanHtml(),
-                    coverUrl = o.optString("cover").fixHttps(),
-                    authorName = upper?.optString("name").orEmpty(),
-                    authorMid = upper?.optLong("mid", 0L) ?: 0L,
-                    durationSec = o.optLong("duration", 0L),
-                    viewCount = cnt?.optLong("play", 0L) ?: 0L,
-                    danmakuCount = cnt?.optLong("danmaku", 0L) ?: 0L
-                ))
-            }
-            out
         }
     }
 }

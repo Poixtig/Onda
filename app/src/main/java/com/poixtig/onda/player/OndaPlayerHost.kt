@@ -32,6 +32,7 @@ import com.poixtig.onda.diag.OndaDiagnostics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicLong
 
@@ -242,11 +243,11 @@ class OndaPlayerHost(
                     val raw = (w * sar) / h.toFloat()
                     val rot = videoSize.unappliedRotationDegrees
                     val eff = if (rot == 90 || rot == 270) (1f / raw) else raw
-                    _state.value = _state.value.copy(
+                    _state.update { it.copy(
                         videoAspectRatio = eff.coerceIn(0.35f, 3.2f),
                         videoWidth = if (rot == 90 || rot == 270) h else w,
                         videoHeight = if (rot == 90 || rot == 270) w else h
-                    )
+                    ) }
                     OndaDiagnostics.log("Player", "VideoSize ${w}x${h} sar=$sar rot=$rot ratio=%.3f".format(eff))
                 }
             }
@@ -255,14 +256,14 @@ class OndaPlayerHost(
                     OndaCdnHealthTracker.recordSuccess(lastVideoUrl)
                     OndaCdnHealthTracker.recordSuccess(lastAudioUrl)
                 }
-                _state.value = _state.value.copy(isPlaying = isPlaying)
+                _state.update { it.copy(isPlaying = isPlaying) }
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
-                _state.value = _state.value.copy(
+                _state.update { it.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
-                    durationMs = if (dur > 0L) dur else _state.value.durationMs
-                )
+                    durationMs = if (dur > 0L) dur else it.durationMs
+                ) }
                 if (playbackState == Player.STATE_ENDED) onVideoEnded()
             }
             override fun onRenderedFirstFrame() {
@@ -273,7 +274,7 @@ class OndaPlayerHost(
                     OndaCdnHealthTracker.recordStartupLatency(lastVideoUrl, ttff)
                     OndaDiagnostics.log("Player", "FirstFrame ${ttff}ms host=${OndaCdnHealthTracker.extractHost(lastVideoUrl)}")
                 }
-                _state.value = _state.value.copy(firstFrameRendered = true)
+                _state.update { it.copy(firstFrameRendered = true) }
             }
             override fun onPlayerError(error: PlaybackException) {
                 val c1 = error.cause
@@ -287,7 +288,7 @@ class OndaPlayerHost(
                     OndaCdnHealthTracker.recordFailure(lastVideoUrl)
                 }
                 OndaDiagnostics.log("Player", "Error $detail host=${OndaCdnHealthTracker.extractHost(lastVideoUrl)}")
-                _state.value = _state.value.copy(errorMsg = detail, isBuffering = false)
+                _state.update { it.copy(errorMsg = detail, isBuffering = false) }
                 onErrorFallback(detail)
             }
         })
@@ -311,7 +312,7 @@ class OndaPlayerHost(
         val bps = (delta * 1000L) / dt
         lastSampleBytes = cur
         lastSampleTimeMs = now
-        _state.value = _state.value.copy(realtimeBytesPerSec = bps)
+        _state.update { it.copy(realtimeBytesPerSec = bps) }
         return bps
     }
 
@@ -349,7 +350,7 @@ class OndaPlayerHost(
         if (w > 0 && h > 0) {
             val raw = w.toFloat() / h.toFloat()
             val eff = if (rotate == 1) (1f / raw) else raw
-            _state.value = _state.value.copy(videoAspectRatio = eff.coerceIn(0.35f, 3.2f))
+            _state.update { it.copy(videoAspectRatio = eff.coerceIn(0.35f, 3.2f)) }
         }
     }
 
@@ -359,7 +360,7 @@ class OndaPlayerHost(
     }
 
     fun playStream(option: BiliStreamOption, startPosMs: Long, speed: Float, backupIdx: Int = 0, useAltCodec: Boolean = false, forceStandardAudio: Boolean = false, autoPlay: Boolean = true) {
-        _state.value = _state.value.copy(isBuffering = true, errorMsg = null, playbackSpeed = speed, realtimeBytesPerSec = 0L, firstFrameRendered = false)
+        _state.update { it.copy(isBuffering = true, errorMsg = null, playbackSpeed = speed, realtimeBytesPerSec = 0L, firstFrameRendered = false) }
         lastSampleBytes = transferredBytes.get()
         lastSampleTimeMs = SystemClock.elapsedRealtime()
         val rankedV = OndaCdnHealthTracker.rankUrls(listOf(option.videoUrl) + option.backupVideoUrls)
@@ -395,7 +396,7 @@ class OndaPlayerHost(
     }
 
     fun playLiveStream(option: BiliStreamOption, backupIdx: Int = 0) {
-        _state.value = _state.value.copy(isBuffering = true, errorMsg = null, playbackSpeed = 1.0f, realtimeBytesPerSec = 0L, durationMs = 0L, firstFrameRendered = false)
+        _state.update { it.copy(isBuffering = true, errorMsg = null, playbackSpeed = 1.0f, realtimeBytesPerSec = 0L, durationMs = 0L, firstFrameRendered = false) }
         lastSampleBytes = transferredBytes.get()
         lastSampleTimeMs = SystemClock.elapsedRealtime()
         val rankedLive = OndaCdnHealthTracker.rankUrls(listOf(option.videoUrl) + option.backupVideoUrls)
@@ -429,7 +430,7 @@ class OndaPlayerHost(
     }
 
     fun playExternalUrl(url: String, startPosMs: Long = 0L) {
-        _state.value = _state.value.copy(isBuffering = true, errorMsg = null, playbackSpeed = 1.0f, realtimeBytesPerSec = 0L)
+        _state.update { it.copy(isBuffering = true, errorMsg = null, playbackSpeed = 1.0f, realtimeBytesPerSec = 0L) }
         lastSampleBytes = transferredBytes.get()
         lastSampleTimeMs = SystemClock.elapsedRealtime()
         val isHls = url.contains(".m3u8", ignoreCase = true)
@@ -475,7 +476,7 @@ class OndaPlayerHost(
 
     fun setSpeed(speed: Float) {
         exoPlayer.playbackParameters = PlaybackParameters(speed)
-        _state.value = _state.value.copy(playbackSpeed = speed)
+        _state.update { it.copy(playbackSpeed = speed) }
     }
 
     fun seekTo(posMs: Long) {

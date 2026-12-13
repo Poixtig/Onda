@@ -8,11 +8,11 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.ArrayDeque
 
 object OndaDiagnostics {
     private const val MAX_LINES = 600
-    private val ring = CopyOnWriteArrayList<String>()
+    private val ring = ArrayDeque<String>(MAX_LINES + 10)
     private val startElapsedMs = runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
     @Volatile var lastCrash: String = ""
     @Volatile private var crashFile: File? = null
@@ -47,10 +47,10 @@ object OndaDiagnostics {
 
     fun log(tag: String, msg: String) {
         val th = Thread.currentThread().name.take(16)
-        val line = "${fmt.format(Date())} [$tag][$th] $msg"
-        ring.add(line)
-        while (ring.size > MAX_LINES) {
-            runCatching { ring.removeAt(0) }
+        synchronized(ring) {
+            val line = "${fmt.format(Date())} [$tag][$th] $msg"
+            if (ring.size >= MAX_LINES) ring.removeFirst()
+            ring.addLast(line)
         }
     }
 
@@ -59,7 +59,7 @@ object OndaDiagnostics {
         log(tag, "ERR $msg | ${err.javaClass.simpleName}: ${err.message}$cause")
     }
 
-    fun recentLines(): List<String> = ring.toList()
+    fun recentLines(): List<String> = synchronized(ring) { ring.toList() }
 
     fun computeQoeSummary(lines: List<String>): String {
         var starts = 0; var errors = 0; var masks = 0; var sponsors = 0
@@ -83,14 +83,15 @@ object OndaDiagnostics {
         appendLine("系统环境 : Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) | ABI=${Build.SUPPORTED_ABIS.joinToString(",")}")
         appendLine("内存状态 : 已用 ${usedMb}MB / 已分配 ${totalMb}MB / 堆上限 ${maxMb}MB")
         appendLine("运行时长 : ${upSec / 60}分${upSec % 60}秒")
-        appendLine("QoE 汇总 : ${computeQoeSummary(ring.toList())}")
+        val snapshot = recentLines()
+        appendLine("QoE 汇总 : ${computeQoeSummary(snapshot)}")
         appendLine("导出时间 : ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())}")
         appendLine("--------------------------------------------------")
         appendLine("【最近崩溃记录】")
         appendLine(if (lastCrash.isBlank()) "无崩溃记录" else lastCrash)
         appendLine("--------------------------------------------------")
-        appendLine("【运行明细日志 (${ring.size} 条)】")
-        ring.forEach { appendLine(it) }
+        appendLine("【运行明细日志 (${snapshot.size} 条)】")
+        snapshot.forEach { appendLine(it) }
     }
 
     fun exportToLocalFile(context: Context): Result<File> = runCatching {

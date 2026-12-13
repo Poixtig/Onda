@@ -3,8 +3,6 @@ package com.poixtig.onda.ui.home
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.*
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.poixtig.onda.data.api.BiliFavFolder
 import com.poixtig.onda.data.api.BiliLiveArea
 import com.poixtig.onda.data.api.BiliPartition

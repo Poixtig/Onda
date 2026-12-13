@@ -233,11 +233,7 @@ fun OndaPlayerBufferLoader(label: String, speedText: String = "", modifier: Modi
     }
 }
 
-/** Compatibility alias for player buffering loader */
-@Composable
-fun OndaTvLoadingIndicator(label: String, speedText: String = "", modifier: Modifier = Modifier) {
-    OndaPlayerBufferLoader(label = label, speedText = speedText, modifier = modifier)
-}
+
 
 /** Scenario 3A (S2): Search Results Loader — bobbing Sakura Little-TV + orbiting translucent ice-blue magnifying glass */
 @OptIn(ExperimentalTvMaterial3Api::class)
