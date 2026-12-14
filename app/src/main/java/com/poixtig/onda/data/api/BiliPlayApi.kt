@@ -79,7 +79,9 @@ suspend fun BiliApiClient.fetchVideoDetail(bvid: String): Result<BiliVideoDetail
                                 authorName = ownerName,
                                 authorMid = ownerMid,
                                 durationSec = arc?.optLong("duration", 0L) ?: 0L,
-                                viewCount = arc?.optJSONObject("stat")?.optLong("view", 0L) ?: 0L
+                                viewCount = arc?.optJSONObject("stat")?.optLong("view", 0L) ?: 0L,
+                                danmakuCount = arc?.optJSONObject("stat")?.optLong("danmaku", 0L) ?: 0L,
+                                pubDate = arc?.optLong("pubdate", 0L) ?: 0L
                             ))
                         }
                     }

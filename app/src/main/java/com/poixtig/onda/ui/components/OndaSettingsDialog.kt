@@ -78,15 +78,25 @@ fun OndaSettingsDialog(
         }
     }
 
-    LaunchedEffect(Unit) { delay(60); runCatching { firstFocus.requestFocus() } }
     DisposableEffect(Unit) { onDispose { app.lanLogServer.stop() } }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+    var dialogFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(showUpdateNotesModal, showDiagnosticsModal) {
+        if (!showUpdateNotesModal && !showDiagnosticsModal) {
+            repeat(16) {
+                delay(30)
+                if (dialogFocused) return@LaunchedEffect
+                runCatching { firstFocus.requestFocus() }
+            }
+        }
+    }
     Box(
         Modifier.fillMaxSize().background(Color(0x5A000000))
+            .onFocusChanged { dialogFocused = it.hasFocus }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) { onDismiss(); true } else false
             },

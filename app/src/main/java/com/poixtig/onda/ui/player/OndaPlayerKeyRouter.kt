@@ -29,6 +29,72 @@ import kotlinx.coroutines.launch
  *  - Live room full-screen:
  *      - UP / DOWN / CH+ / CH- -> switch previous / next live room immediately
  */
+internal fun advanceOnVideoEnded(
+    ui: OndaPlayerUiState,
+    settings: OndaSettings,
+    fromUpSpace: Boolean
+) {
+    val canAutoAdvance = if (fromUpSpace) settings.upBingeMode != UpBingeMode.OFF else settings.autoPlayNext
+    if (!canAutoAdvance) return
+
+    // Priority 1: Next part (分P) of the current multi-part video
+    val pages = ui.detail?.pages.orEmpty()
+    if (pages.size > 1 && ui.activeEpIdx + 1 < pages.size) {
+        val nextEp = ui.activeEpIdx + 1
+        ui.activeEpIdx = nextEp
+        val partTitle = pages[nextEp].partTitle.trim()
+        val suffix = if (partTitle.isNotBlank()) " · ${partTitle.take(16)}" else ""
+        ui.showToast("自动连播 P${nextEp + 1}/${pages.size}$suffix")
+        return
+    }
+
+    // Priority 2: Next episode in the same UGC collection (合集) when not in UP space binge mode
+    if (!fromUpSpace) {
+        val ugcEps = ui.detail?.ugcSeasonEpisodes.orEmpty()
+        val curBvid = ui.curCard?.bvid.orEmpty()
+        if (ugcEps.size > 1 && curBvid.isNotBlank()) {
+            val ugcIdx = ugcEps.indexOfFirst { it.bvid == curBvid }
+            if (ugcIdx >= 0 && ugcIdx + 1 < ugcEps.size) {
+                val nextCard = ugcEps[ugcIdx + 1]
+                if (ui.queue.getOrNull(ui.currentIdx + 1)?.bvid != nextCard.bvid) {
+                    ui.queue = ugcEps
+                    ui.activeEpIdx = 0
+                    ui.currentIdx = ugcIdx + 1
+                    ui.showToast("连播合集下一集：${nextCard.title.take(18)}")
+                    return
+                }
+            }
+        }
+    }
+
+    // Priority 3: Advance in playback queue (always reset activeEpIdx to 0 for the new video)
+    if (fromUpSpace) {
+        when (settings.upBingeMode) {
+            UpBingeMode.ASCENDING -> {
+                if (ui.currentIdx > 0) {
+                    ui.activeEpIdx = 0
+                    ui.currentIdx--
+                    ui.showToast("正序连播：下一条更新（剩余 ${ui.currentIdx} 条）")
+                } else {
+                    ui.showToast("已追完该 UP 主全部最新更新")
+                }
+            }
+            UpBingeMode.DESCENDING -> {
+                if (ui.currentIdx + 1 < ui.queue.size) {
+                    ui.activeEpIdx = 0
+                    ui.currentIdx++
+                } else {
+                    ui.showToast("已是已加载的最早投稿")
+                }
+            }
+            UpBingeMode.OFF -> Unit
+        }
+    } else if (ui.currentIdx + 1 < ui.queue.size) {
+        ui.activeEpIdx = 0
+        ui.currentIdx++
+    }
+}
+
 internal fun switchVideoByDirection(
     next: Boolean,
     ui: OndaPlayerUiState,
@@ -52,6 +118,23 @@ internal fun switchVideoByDirection(
             }
         }
         return
+    }
+    // Step through multi-part (分P) episodes of the current video first
+    val pages = ui.detail?.pages.orEmpty()
+    if (pages.size > 1) {
+        if (next && ui.activeEpIdx + 1 < pages.size) {
+            ui.activeEpIdx++
+            val partTitle = pages[ui.activeEpIdx].partTitle.trim()
+            val suffix = if (partTitle.isNotBlank()) " · ${partTitle.take(16)}" else ""
+            ui.showToast("切换至 P${ui.activeEpIdx + 1}/${pages.size}$suffix")
+            return
+        } else if (!next && ui.activeEpIdx > 0) {
+            ui.activeEpIdx--
+            val partTitle = pages[ui.activeEpIdx].partTitle.trim()
+            val suffix = if (partTitle.isNotBlank()) " · ${partTitle.take(16)}" else ""
+            ui.showToast("切换至 P${ui.activeEpIdx + 1}/${pages.size}$suffix")
+            return
+        }
     }
     val moveForwardInQueue = if (fromUpSpace && settings.upBingeMode == UpBingeMode.ASCENDING) !next else next
     if (moveForwardInQueue) {

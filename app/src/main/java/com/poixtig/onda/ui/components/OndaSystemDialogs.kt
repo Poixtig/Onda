@@ -64,14 +64,21 @@ fun OndaUpdateDialog(
     var notesFocused by remember { mutableStateOf(false) }
     val isDownloading = downloadPct >= 0
 
-    LaunchedEffect(Unit) { delay(50); runCatching { dlFocus.requestFocus() } }
-
     Dialog(
         onDismissRequest = { if (!isDownloading) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        var dialogFocused by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            repeat(16) {
+                delay(30)
+                if (dialogFocused) return@LaunchedEffect
+                runCatching { dlFocus.requestFocus() }
+            }
+        }
         Box(
             Modifier.fillMaxSize().background(Color(0xB805060A))
+                .onFocusChanged { dialogFocused = it.hasFocus }
                 .onPreviewKeyEvent { ev ->
                     if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK && !isDownloading) {
                         onDismiss(); true
@@ -208,14 +215,24 @@ fun OndaDiagnosticsDialog(
     }
 
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(50); runCatching { firstFocus.requestFocus() } }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        var dialogFocused by remember { mutableStateOf(false) }
+        LaunchedEffect(showExportModal) {
+            if (!showExportModal) {
+                repeat(16) {
+                    delay(30)
+                    if (dialogFocused) return@LaunchedEffect
+                    runCatching { firstFocus.requestFocus() }
+                }
+            }
+        }
         Box(
             Modifier.fillMaxSize().background(p.background)
+                .onFocusChanged { dialogFocused = it.hasFocus }
                 .onPreviewKeyEvent { ev ->
                     if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK && !showExportModal) {
                         onDismiss(); true
@@ -334,6 +351,7 @@ private fun OndaLogExportModal(
     var generating by remember { mutableStateOf(true) }
     var genTick by remember { mutableIntStateOf(0) }
     val closeFocus = remember { FocusRequester() }
+    var modalFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(genTick) {
         generating = true
@@ -342,12 +360,16 @@ private fun OndaLogExportModal(
         lanUrl = u
         qrBmp = u?.let { runCatching { generateQrBitmap(it, 320) }.getOrNull() }
         generating = false
-        delay(50)
-        runCatching { closeFocus.requestFocus() }
+        repeat(12) {
+            delay(30)
+            if (modalFocused) return@LaunchedEffect
+            runCatching { closeFocus.requestFocus() }
+        }
     }
 
     Box(
         Modifier.fillMaxSize().background(Color(0xB805060A))
+            .onFocusChanged { modalFocused = it.hasFocus }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
                     onDismiss(); true

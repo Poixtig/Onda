@@ -100,30 +100,32 @@ fun OndaVideoStatBar(
                         }
                         drawPath(tri, color = Color(0xEEFFFFFF))
                     }
-                    Text(formatOndaStatCount(viewCount), color = Color(0xF2FFFFFF), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    Text(formatOndaStatCount(viewCount), color = Color(0xF2FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Canvas(Modifier.size(12.dp)) {
-                    val s = size.minDimension / 24f
-                    drawRoundRect(
-                        color = Color(0xEEFFFFFF),
-                        topLeft = Offset(2f * s, 4.5f * s),
-                        size = Size(20f * s, 15f * s),
-                        cornerRadius = CornerRadius(4f * s, 4f * s),
-                        style = Stroke(width = 2.0f * s)
+            if (viewCount > 0L || danmakuCount > 0L) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Canvas(Modifier.size(12.dp)) {
+                        val s = size.minDimension / 24f
+                        drawRoundRect(
+                            color = Color(0xEEFFFFFF),
+                            topLeft = Offset(2f * s, 4.5f * s),
+                            size = Size(20f * s, 15f * s),
+                            cornerRadius = CornerRadius(4f * s, 4f * s),
+                            style = Stroke(width = 2.0f * s)
+                        )
+                        drawLine(Color(0xEEFFFFFF), Offset(6f * s, 9.5f * s), Offset(13.5f * s, 9.5f * s), strokeWidth = 2.0f * s, cap = StrokeCap.Round)
+                        drawLine(Color(0xEEFFFFFF), Offset(16f * s, 9.5f * s), Offset(18f * s, 9.5f * s), strokeWidth = 2.0f * s, cap = StrokeCap.Round)
+                        drawLine(Color(0xEEFFFFFF), Offset(6f * s, 14.5f * s), Offset(9.5f * s, 14.5f * s), strokeWidth = 2.0f * s, cap = StrokeCap.Round)
+                        drawLine(Color(0xEEFFFFFF), Offset(12f * s, 14.5f * s), Offset(18f * s, 14.5f * s), strokeWidth = 2.0f * s, cap = StrokeCap.Round)
+                    }
+                    Text(
+                        if (danmakuCount > 0L) formatOndaStatCount(danmakuCount) else "0",
+                        color = Color(0xF2FFFFFF),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
                     )
-                    drawLine(Color(0xEEFFFFFF), Offset(6f * s, 9.5f * s), Offset(13.5f * s, 9.5f * s), strokeWidth = 2.0f * s, cap = StrokeCap.Round)
-                    drawLine(Color(0xEEFFFFFF), Offset(16f * s, 9.5f * s), Offset(18f * s, 9.5f * s), strokeWidth = 2.0f * s, cap = StrokeCap.Round)
-                    drawLine(Color(0xEEFFFFFF), Offset(6f * s, 14.5f * s), Offset(9.5f * s, 14.5f * s), strokeWidth = 2.0f * s, cap = StrokeCap.Round)
-                    drawLine(Color(0xEEFFFFFF), Offset(12f * s, 14.5f * s), Offset(18f * s, 14.5f * s), strokeWidth = 2.0f * s, cap = StrokeCap.Round)
                 }
-                Text(
-                    if (danmakuCount > 0L) formatOndaStatCount(danmakuCount) else "-",
-                    color = Color(0xF2FFFFFF),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium
-                )
             }
         }
         if (durationSec > 0L) {
@@ -131,7 +133,7 @@ fun OndaVideoStatBar(
             Text(
                 if (isDone) "已看完" else formatOndaDuration(durationSec),
                 color = if (isDone) p.pink else Color.White,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
         }
@@ -166,7 +168,7 @@ fun OndaLiveStatBar(
                     drawPath(eye, color = Color(0xF2FFFFFF), style = Stroke(width = 2.0f * s, join = StrokeJoin.Round))
                     drawCircle(Color(0xF2FFFFFF), radius = 2.8f * s, center = Offset(12f * s, 12f * s))
                 }
-                Text(formatOndaStatCount(shownWatched), color = Color(0xF2FFFFFF), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                Text(formatOndaStatCount(shownWatched), color = Color(0xF2FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
         if (likeCount > 0L) {
@@ -194,7 +196,7 @@ fun OndaLiveStatBar(
                         style = Stroke(width = 1.9f * s)
                     )
                 }
-                Text(formatOndaStatCount(likeCount), color = Color(0xF2FFFFFF), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                Text(formatOndaStatCount(likeCount), color = Color(0xF2FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
     }

@@ -7,7 +7,6 @@ import android.view.KeyEvent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -68,11 +67,11 @@ internal fun SearchVideoResultCard(card: BiliVideoCard, modifier: Modifier = Mod
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(34.dp).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB000000)))))
             if (card.isLive) {
                 Box(Modifier.align(Alignment.TopStart).padding(5.dp).background(p.accent.copy(alpha = 0.93f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    Text("LIVE${if (card.liveAreaName.isNotBlank()) " · ${card.liveAreaName}" else ""}", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Text("LIVE${if (card.liveAreaName.isNotBlank()) " · ${card.liveAreaName}" else ""}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 if (card.viewCount > 0L) {
                     Box(Modifier.align(Alignment.TopEnd).padding(5.dp).background(Color(0xB8000000), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp)) {
-                        Text("${formatOndaStatCount(card.viewCount)}人气", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${formatOndaStatCount(card.viewCount)}人气", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 OndaLiveStatBar(

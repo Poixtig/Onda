@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.KeyEventType
@@ -43,7 +44,14 @@ fun OndaQrLoginDialog(
     var status by remember { mutableStateOf("正在获取哔哩哔哩登录二维码...") }
     var refreshKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) { delay(60); runCatching { closeFocus.requestFocus() } }
+    var dialogFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        repeat(16) {
+            delay(30)
+            if (dialogFocused) return@LaunchedEffect
+            runCatching { closeFocus.requestFocus() }
+        }
+    }
 
     LaunchedEffect(refreshKey) {
         status = "正在获取哔哩哔哩登录二维码..."
@@ -70,6 +78,7 @@ fun OndaQrLoginDialog(
 
     Box(
         Modifier.fillMaxSize().background(Color(0xBB000000))
+            .onFocusChanged { dialogFocused = it.hasFocus }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) { onDismiss(); true } else false
             },

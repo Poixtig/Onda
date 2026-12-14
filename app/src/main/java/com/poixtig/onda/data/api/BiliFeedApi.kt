@@ -5,8 +5,20 @@ import com.poixtig.onda.diag.OndaDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import org.json.JSONArray
 import org.json.JSONObject
 
+private data class PartitionRankEntry(
+    val fetchedAtMs: Long,
+    val items: List<BiliVideoCard>
+)
+
+private val partitionRankCache: MutableMap<Int, PartitionRankEntry> = java.util.Collections.synchronizedMap(
+    object : LinkedHashMap<Int, PartitionRankEntry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, PartitionRankEntry>?): Boolean = size > 12
+    }
+)
+private const val PARTITION_RANK_TTL_MS = 5L * 60L * 1000L
 
 suspend fun BiliApiClient.fetchRecommend(freshIdx: Int = 1): Result<List<BiliVideoCard>> = withContext(Dispatchers.IO) {
     ensureBootstrap()
@@ -32,8 +44,8 @@ suspend fun BiliApiClient.fetchRecommend(freshIdx: Int = 1): Result<List<BiliVid
                     authorName = owner?.optString("name").orEmpty(),
                     authorMid = owner?.optLong("mid", 0L) ?: 0L,
                     durationSec = o.optLong("duration", 0L),
-                    viewCount = stat?.optLong("view", 0L) ?: 0L,
-                    danmakuCount = stat?.optLong("danmaku", 0L) ?: 0L,
+                    viewCount = BiliApiClient.parseCountText(stat?.opt("view")),
+                    danmakuCount = BiliApiClient.parseCountText(stat?.opt("danmaku")),
                     pubDate = o.optLong("pubdate", 0L)
                 ))
             }
@@ -57,30 +69,168 @@ suspend fun BiliApiClient.fetchPopular(page: Int = 1): Result<List<BiliVideoCard
 }
 
 
+internal fun parseRegionRankArray(arr: JSONArray): List<BiliVideoCard> {
+    val out = ArrayList<BiliVideoCard>(arr.length())
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val bvid = o.optString("bvid")
+        if (bvid.isBlank()) continue
+        val aid = o.optLong("aid", 0L).let { if (it > 0L) it else o.optString("aid").toLongOrNull() ?: 0L }
+        val stat = o.optJSONObject("stat")
+        val viewCnt = BiliApiClient.parseCountText(stat?.opt("view")).let {
+            if (it > 0L) it else BiliApiClient.parseCountText(o.opt("play"))
+        }
+        val dmCnt = BiliApiClient.parseCountText(stat?.opt("danmaku")).let {
+            if (it > 0L) it else BiliApiClient.parseCountText(o.opt("video_review"))
+        }
+        val durRaw = o.opt("duration")
+        val durSec = when (durRaw) {
+            is Number -> durRaw.toLong().coerceAtLeast(0L)
+            else -> {
+                val s = durRaw?.toString().orEmpty().trim()
+                val parts = s.split(":")
+                when (parts.size) {
+                    2 -> (parts[0].toLongOrNull() ?: 0L) * 60L + (parts[1].toLongOrNull() ?: 0L)
+                    3 -> (parts[0].toLongOrNull() ?: 0L) * 3600L + (parts[1].toLongOrNull() ?: 0L) * 60L + (parts[2].toLongOrNull() ?: 0L)
+                    else -> s.toLongOrNull() ?: 0L
+                }
+            }
+        }
+        val rawPic = o.optString("pic")
+        val cover = when {
+            rawPic.startsWith("//") -> "https:$rawPic"
+            rawPic.startsWith("http://") -> rawPic.replaceFirst("http://", "https://")
+            else -> rawPic
+        }
+        val title = o.optString("title")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\u0022")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .trim()
+        out.add(BiliVideoCard(
+            bvid = bvid,
+            aid = aid,
+            cid = o.optLong("cid", 0L),
+            title = title,
+            coverUrl = cover,
+            authorName = o.optString("author").ifBlank { o.optJSONObject("owner")?.optString("name").orEmpty() },
+            authorMid = o.optLong("mid", 0L).let { if (it > 0L) it else o.optJSONObject("owner")?.optLong("mid", 0L) ?: 0L },
+            durationSec = durSec,
+            viewCount = viewCnt,
+            danmakuCount = dmCnt,
+            pubDate = o.optLong("pubdate", 0L)
+        ))
+    }
+    return out
+}
+
+
 suspend fun BiliApiClient.fetchPartition(rid: Int, page: Int = 1): Result<List<BiliVideoCard>> = withContext(Dispatchers.IO) {
     ensureBootstrap()
     runCatching {
-        val url = "https://api.bilibili.com/x/web-interface/newlist?rid=$rid&pn=$page&ps=30"
-        val primary = runCatching {
-            httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val list = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("archives") ?: return@use emptyList()
-                parseStandardVideoArray(list)
+        val pageSize = 30
+        // Tier 1: Curated WBI partition ranking/v2 (returns up to ~100 videos with full play & danmaku stats, sliced across pages 1..3)
+        if (page in 1..3) {
+            val now = System.currentTimeMillis()
+            val cached = partitionRankCache[rid]?.takeIf { now - it.fetchedAtMs < PARTITION_RANK_TTL_MS }?.items
+            val ranked = cached ?: runCatching {
+                val signed = BiliWbiSigner.signQuery(mapOf("rid" to rid.toString(), "type" to "all"))
+                val url = "https://api.bilibili.com/x/web-interface/ranking/v2?$signed"
+                httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    val root = JSONObject(resp.body?.string().orEmpty())
+                    if (root.optInt("code", -1) != 0) return@use emptyList<BiliVideoCard>()
+                    val list = root.optJSONObject("data")?.optJSONArray("list") ?: return@use emptyList<BiliVideoCard>()
+                    parseStandardVideoArray(list)
+                }
+            }.getOrDefault(emptyList()).also {
+                if (it.isNotEmpty()) partitionRankCache[rid] = PartitionRankEntry(now, it)
             }
-        }.getOrDefault(emptyList())
-        if (primary.size >= 10) {
-            OndaDiagnostics.log("Feed", "Partition rid=$rid pn=$page count=${primary.size} via=newlist")
-            return@runCatching primary
+            val start = (page - 1) * pageSize
+            if (start < ranked.size) {
+                val slice = ranked.subList(start, minOf(start + pageSize, ranked.size)).toList()
+                if (slice.isNotEmpty()) {
+                    OndaDiagnostics.log("Feed", "Partition rid=$rid pn=$page count=${slice.size} via=ranking_v2")
+                    return@runCatching slice
+                }
+            }
         }
-        val fbUrl = "https://api.bilibili.com/x/web-interface/dynamic/region?rid=$rid&pn=$page&ps=30"
-        val fb = httpClient.newCall(baseReq(fbUrl).get().build()).execute().use { resp ->
+
+        // Tier 2: Region ranking fallback on page 1 (carries real play & video_review stats)
+        if (page == 1) {
+            val regionRank = runCatching {
+                val url = "https://api.bilibili.com/x/web-interface/ranking/region?rid=$rid&day=7&original=0"
+                httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    val root = JSONObject(resp.body?.string().orEmpty())
+                    if (root.optInt("code", -1) != 0) return@use emptyList<BiliVideoCard>()
+                    val arr = root.optJSONArray("data") ?: return@use emptyList<BiliVideoCard>()
+                    parseRegionRankArray(arr)
+                }
+            }.getOrDefault(emptyList())
+            if (regionRank.isNotEmpty()) {
+                OndaDiagnostics.log("Feed", "Partition rid=$rid pn=$page count=${regionRank.size} via=ranking_region")
+                return@runCatching regionRank
+            }
+        }
+
+        // Tier 3: Recent uploads newlist (for deep pagination or when ranking endpoints are unavailable)
+        val newlistUrl = "https://api.bilibili.com/x/web-interface/newlist?rid=$rid&pn=$page&ps=$pageSize"
+        val items = httpClient.newCall(baseReq(newlistUrl).get().build()).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val list = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("archives") ?: return@use emptyList()
             parseStandardVideoArray(list)
         }
-        OndaDiagnostics.log("Feed", "Partition rid=$rid pn=$page count=${fb.size} via=dynamic_region")
-        if (fb.isNotEmpty()) fb else primary
+        OndaDiagnostics.log("Feed", "Partition rid=$rid pn=$page count=${items.size} via=newlist")
+        items
     }
+}
+
+
+internal fun parseDynamicFeedItems(items: JSONArray): List<BiliVideoCard> {
+    val out = ArrayList<BiliVideoCard>(items.length())
+    for (i in 0 until items.length()) {
+        val mods = items.optJSONObject(i)?.optJSONObject("modules") ?: continue
+        val author = mods.optJSONObject("module_author")
+        val archive = mods.optJSONObject("module_dynamic")?.optJSONObject("major")?.optJSONObject("archive") ?: continue
+        val bvid = archive.optString("bvid")
+        if (bvid.isBlank()) continue
+        val stat = archive.optJSONObject("stat")
+        val rawCover = archive.optString("cover")
+        val cover = when {
+            rawCover.startsWith("//") -> "https:$rawCover"
+            rawCover.startsWith("http://") -> rawCover.replaceFirst("http://", "https://")
+            else -> rawCover
+        }
+        val title = archive.optString("title")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\u0022")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .trim()
+        val durParts = archive.optString("duration_text").split(":").mapNotNull { it.toLongOrNull() }
+        val durSec = when (durParts.size) {
+            2 -> durParts[0] * 60L + durParts[1]
+            3 -> durParts[0] * 3600L + durParts[1] * 60L + durParts[2]
+            else -> 0L
+        }
+        out.add(BiliVideoCard(
+            bvid = bvid,
+            aid = archive.optString("aid").toLongOrNull() ?: archive.optLong("aid", 0L),
+            title = title,
+            coverUrl = cover,
+            authorName = author?.optString("name").orEmpty(),
+            authorMid = author?.optLong("mid", 0L) ?: 0L,
+            durationSec = durSec,
+            viewCount = BiliApiClient.parseCountText(stat?.opt("play")),
+            danmakuCount = BiliApiClient.parseCountText(stat?.opt("danmaku")),
+            pubDate = author?.optLong("pub_ts", 0L) ?: 0L
+        ))
+    }
+    return out
 }
 
 
@@ -96,30 +246,59 @@ suspend fun BiliApiClient.fetchDynamicPaged(offset: String = ""): Result<Triple<
             val nextOff = data?.optString("offset").orEmpty()
             val hasMore = data?.optBoolean("has_more", false) ?: false
             val items = data?.optJSONArray("items") ?: return@use Triple(emptyList<BiliVideoCard>(), "", false)
-            val out = ArrayList<BiliVideoCard>(items.length())
-            for (i in 0 until items.length()) {
-                val mods = items.optJSONObject(i)?.optJSONObject("modules") ?: continue
-                val author = mods.optJSONObject("module_author")
-                val archive = mods.optJSONObject("module_dynamic")?.optJSONObject("major")?.optJSONObject("archive") ?: continue
-                val bvid = archive.optString("bvid")
-                if (bvid.isBlank()) continue
-                out.add(BiliVideoCard(
-                    bvid = bvid,
-                    aid = archive.optString("aid").toLongOrNull() ?: 0L,
-                    title = archive.optString("title").cleanHtml(),
-                    coverUrl = archive.optString("cover").fixHttps(),
-                    authorName = author?.optString("name").orEmpty(),
-                    authorMid = author?.optLong("mid", 0L) ?: 0L,
-                    durationSec = parseDurationText(archive.optString("duration_text")),
-                    pubDate = author?.optLong("pub_ts", 0L) ?: 0L
-                ))
-            }
+            val out = parseDynamicFeedItems(items)
             Triple(out, nextOff, hasMore)
         }
     }
 }
 
 
+internal fun parseFavResourceStats(dataArr: JSONArray?): Map<Long, Pair<Long, Long>> {
+    if (dataArr == null || dataArr.length() == 0) return emptyMap()
+    val stats = HashMap<Long, Pair<Long, Long>>(dataArr.length())
+    for (i in 0 until dataArr.length()) {
+        val o = dataArr.optJSONObject(i) ?: continue
+        val aid = o.optLong("id", 0L)
+        if (aid <= 0L) continue
+        val cnt = o.optJSONObject("cnt_info") ?: continue
+        val play = BiliApiClient.parseCountText(cnt.opt("play"))
+        val dm = BiliApiClient.parseCountText(cnt.opt("danmaku"))
+        if (play > 0L || dm > 0L) stats[aid] = play to dm
+    }
+    return stats
+}
+
+internal fun applyVideoStats(cards: List<BiliVideoCard>, statsByAid: Map<Long, Pair<Long, Long>>): List<BiliVideoCard> {
+    if (cards.isEmpty() || statsByAid.isEmpty()) return cards
+    return cards.map { card ->
+        if (card.viewCount > 0L || card.danmakuCount > 0L || card.aid <= 0L) return@map card
+        val pair = statsByAid[card.aid] ?: return@map card
+        card.copy(viewCount = pair.first, danmakuCount = pair.second)
+    }
+}
+
+private fun BiliApiClient.enrichVideoStats(cards: List<BiliVideoCard>): List<BiliVideoCard> {
+    val missingAids = cards.asSequence()
+        .filter { it.viewCount <= 0L && it.danmakuCount <= 0L && it.aid > 0L }
+        .map { it.aid }
+        .distinct()
+        .toList()
+    if (missingAids.isEmpty()) return cards
+    val mergedStats = HashMap<Long, Pair<Long, Long>>(missingAids.size)
+    for (chunk in missingAids.chunked(20)) {
+        runCatching {
+            val resParam = chunk.joinToString(",") { "$it:2" }
+            val url = "https://api.bilibili.com/x/v3/fav/resource/infos?resources=${URLEncoder.encode(resParam, "UTF-8")}"
+            httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val root = JSONObject(resp.body?.string().orEmpty())
+                if (root.optInt("code", -1) != 0) return@use
+                mergedStats.putAll(parseFavResourceStats(root.optJSONArray("data")))
+            }
+        }
+    }
+    return applyVideoStats(cards, mergedStats)
+}
 
 
 suspend fun BiliApiClient.removeFromWatchLater(aid: Long): Result<String> = withContext(Dispatchers.IO) {
@@ -161,6 +340,7 @@ suspend fun BiliApiClient.fetchHistoryPaged(maxOid: Long = 0L, viewAt: Long = 0L
                 val h = o.optJSONObject("history")
                 val bvid = h?.optString("bvid").orEmpty()
                 if (bvid.isBlank()) continue
+                val stat = o.optJSONObject("stat")
                 out.add(BiliVideoCard(
                     bvid = bvid,
                     aid = h?.optLong("oid", 0L) ?: 0L,
@@ -170,16 +350,17 @@ suspend fun BiliApiClient.fetchHistoryPaged(maxOid: Long = 0L, viewAt: Long = 0L
                     authorName = o.optString("author_name").orEmpty(),
                     authorMid = o.optLong("author_mid", 0L),
                     durationSec = o.optLong("duration", 0L),
+                    viewCount = BiliApiClient.parseCountText(stat?.opt("view")),
+                    danmakuCount = BiliApiClient.parseCountText(stat?.opt("danmaku")),
                     pubDate = o.optLong("pubdate", 0L).let { if (it > 0L) it else o.optLong("view_at", 0L) },
                     progressSec = o.optLong("progress", 0L).let { if (it < 0L) o.optLong("duration", 0L) else it }
                 ))
             }
-            Triple(out, nextMax, nextViewAt)
+            val enriched = enrichVideoStats(out)
+            Triple(enriched, nextMax, nextViewAt)
         }
     }
 }
-
-
 
 
 suspend fun BiliApiClient.fetchWatchLater(): Result<List<BiliVideoCard>> = withContext(Dispatchers.IO) {
@@ -243,8 +424,8 @@ suspend fun BiliApiClient.fetchFavFolderResources(mediaId: Long, page: Int = 1):
                     authorName = upper?.optString("name").orEmpty(),
                     authorMid = upper?.optLong("mid", 0L) ?: 0L,
                     durationSec = o.optLong("duration", 0L),
-                    viewCount = cnt?.optLong("play", 0L) ?: 0L,
-                    danmakuCount = cnt?.optLong("danmaku", 0L) ?: 0L,
+                    viewCount = BiliApiClient.parseCountText(cnt?.opt("play")),
+                    danmakuCount = BiliApiClient.parseCountText(cnt?.opt("danmaku")),
                     pubDate = o.optLong("pubtime", 0L)
                 ))
             }
@@ -252,4 +433,3 @@ suspend fun BiliApiClient.fetchFavFolderResources(mediaId: Long, page: Int = 1):
         }
     }
 }
-

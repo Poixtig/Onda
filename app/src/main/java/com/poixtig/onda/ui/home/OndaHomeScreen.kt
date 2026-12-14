@@ -221,14 +221,16 @@ fun OndaHomeScreen(
                         if (!isLoadMore) homeState.errorMsg = it.message ?: "加载失败"
                     }
                 } else {
+                    var dynamicHasMoreFlag: Boolean? = null
                     val res: Result<List<BiliVideoCard>> = when (homeState.activeTab) {
                         HomeTab.HOME -> when (homeState.activeHomeSub) {
                             HomeSubTab.RECOMMEND -> app.apiClient.fetchRecommend(page + homeState.recommendRefreshOffset * 4)
                             HomeSubTab.POPULAR -> app.apiClient.fetchPopular(page)
                             HomeSubTab.DYNAMIC -> {
                                 val off = if (isLoadMore) homeState.dynamicOffset else ""
-                                app.apiClient.fetchDynamicPaged(off).map { (itemsPage, nextOff, _) ->
+                                app.apiClient.fetchDynamicPaged(off).map { (itemsPage, nextOff, dynMore) ->
                                     homeState.dynamicOffset = nextOff
+                                    dynamicHasMoreFlag = dynMore && nextOff.isNotBlank()
                                     itemsPage
                                 }
                             }
@@ -267,9 +269,16 @@ fun OndaHomeScreen(
                         } else list
                         homeState.items = merged
                         homeState.pageNum = page
-                        homeState.hasMore = supportsPaging() && list.size >= 6
+                        homeState.hasMore = supportsPaging() && (dynamicHasMoreFlag ?: (list.size >= 6))
                         homeState.loadedKey = targetKey
-                        val snap = CachedFeed(items = merged, pageNum = page, hasMore = homeState.hasMore)
+                        val snap = CachedFeed(
+                            items = merged,
+                            pageNum = page,
+                            hasMore = homeState.hasMore,
+                            dynamicOffset = homeState.dynamicOffset,
+                            historyCursorMax = homeState.historyCursorMax,
+                            historyCursorViewAt = homeState.historyCursorViewAt
+                        )
                         homeState.tabCache[targetCacheKey] = snap
                         if (homeState.activeTab == HomeTab.HOME && homeState.activeHomeSub == HomeSubTab.RECOMMEND) {
                             homeState.pinnedRecommendFeed = snap
@@ -309,6 +318,9 @@ fun OndaHomeScreen(
             homeState.pgcItems = cached.pgcItems
             homeState.pageNum = cached.pageNum
             homeState.hasMore = cached.hasMore
+            homeState.dynamicOffset = cached.dynamicOffset
+            homeState.historyCursorMax = cached.historyCursorMax
+            homeState.historyCursorViewAt = cached.historyCursorViewAt
             homeState.loading = false
             homeState.errorMsg = null
             homeState.loadedKey = currentKey
@@ -440,6 +452,11 @@ fun OndaHomeScreen(
                         modifier = Modifier.focusRequester(tabRequesters[idx])
                     ) {
                         if (homeState.activeTab == tab) {
+                            homeState.tabCache.remove(cacheKey)
+                            if (tab == HomeTab.HOME && homeState.activeHomeSub == HomeSubTab.RECOMMEND) {
+                                homeState.recommendRefreshOffset++
+                                homeState.pinnedRecommendFeed = null
+                            }
                             homeState.refreshNonce++
                             onToast("正在刷新「${tab.label}」...")
                         } else {

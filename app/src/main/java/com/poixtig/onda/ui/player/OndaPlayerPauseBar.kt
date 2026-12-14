@@ -78,6 +78,9 @@ internal fun BoxScope.OndaPlayerPauseBar(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(curCard?.title.orEmpty(), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (ui.currentPartLabel.isNotBlank()) {
+                        Text(ui.currentPartLabel, color = p.pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     val pt = formatPubDate(ui.detail?.pubDate ?: curCard?.pubDate ?: 0L)
                     val meta = buildString {
                         append("UP：${ui.detail?.authorName ?: curCard?.authorName.orEmpty()}")

@@ -100,8 +100,16 @@ internal fun OndaPlayerSheetOverlays(
 
     if (ui.pagePickerOpen && (ui.detail?.pages?.size ?: 0) > 1) {
         val pages = ui.detail!!.pages
-        val pgFocus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { delay(60); runCatching { pgFocus.requestFocus() } }
+        val curPageIdx = ui.activeEpIdx.coerceIn(0, pages.lastIndex)
+        val pageListState = rememberLazyListState(initialFirstVisibleItemIndex = (curPageIdx - 2).coerceAtLeast(0))
+        val pgFocus = remember(curPageIdx) { FocusRequester() }
+        LaunchedEffect(ui.pagePickerOpen, curPageIdx) {
+            runCatching { pageListState.scrollToItem((curPageIdx - 2).coerceAtLeast(0)) }
+            repeat(16) {
+                delay(30)
+                if (runCatching { pgFocus.requestFocus(); true }.getOrDefault(false)) return@LaunchedEffect
+            }
+        }
         BackHandler(enabled = !isBackgrounded) { ui.pagePickerOpen = false; runCatching { ui.rootFocus.requestFocus() } }
         Box(Modifier.fillMaxSize().background(Color(0xCC0A0C12)), contentAlignment = Alignment.Center) {
             Column(
@@ -112,16 +120,16 @@ internal fun OndaPlayerSheetOverlays(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("分P选集 (共 ${pages.size} P)", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("分P选集 (当前 P${curPageIdx + 1}/${pages.size})", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     OndaFocusPill("关闭") { ui.pagePickerOpen = false; runCatching { ui.rootFocus.requestFocus() } }
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                    items(pages.size) { pIdx ->
+                LazyColumn(state = pageListState, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                    items(pages.size, key = { pages[it].cid }) { pIdx ->
                         val pg = pages[pIdx]
-                        val isCur = (pIdx == ui.activeEpIdx)
+                        val isCur = (pIdx == curPageIdx)
                         var f by remember { mutableStateOf(false) }
                         Row(
-                            (if (pIdx == ui.activeEpIdx) Modifier.focusRequester(pgFocus) else Modifier)
+                            (if (isCur) Modifier.focusRequester(pgFocus) else Modifier)
                                 .fillMaxWidth()
                                 .background(if (f) p.pink else if (isCur) p.accent.copy(alpha = 0.20f) else Color(0xFF1C202B), RoundedCornerShape(10.dp))
                                 .border(1.dp, if (f) Color.White else if (isCur) p.pink else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
@@ -131,6 +139,7 @@ internal fun OndaPlayerSheetOverlays(
                                     if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                         ui.activeEpIdx = pIdx
                                         ui.pagePickerOpen = false
+                                        runCatching { ui.rootFocus.requestFocus() }
                                         true
                                     } else false
                                 }
@@ -170,10 +179,9 @@ internal fun OndaPlayerSheetOverlays(
         val colFocus = remember(curEpIdx) { FocusRequester() }
         LaunchedEffect(ui.collectionSheetOpen, curEpIdx) {
             runCatching { colListState.scrollToItem((curEpIdx - 1).coerceAtLeast(0)) }
-            delay(70)
-            if (runCatching { colFocus.requestFocus() }.isFailure) {
-                delay(90)
-                runCatching { colFocus.requestFocus() }
+            repeat(16) {
+                delay(30)
+                if (runCatching { colFocus.requestFocus(); true }.getOrDefault(false)) return@LaunchedEffect
             }
         }
         BackHandler(enabled = true) { ui.collectionSheetOpen = false; runCatching { ui.rootFocus.requestFocus() } }

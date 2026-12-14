@@ -69,7 +69,7 @@ internal fun BoxScope.OndaPlayerBottomSeekBar(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(curCard?.title.orEmpty(), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(ui.displayTitleWithPart, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(12.dp))
                 Text("${formatTime(dispMs)} / ${formatTime(dur)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }

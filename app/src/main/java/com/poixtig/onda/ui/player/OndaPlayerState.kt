@@ -152,6 +152,26 @@ class OndaPlayerUiState(
     private var seekFloatMs: Double = -1.0
 
     val curCard: BiliVideoCard? get() = queue.getOrNull(currentIdx)
+
+    val currentPartLabel: String
+        get() {
+            val pages = detail?.pages.orEmpty()
+            if (pages.size <= 1) return ""
+            val ep = pages.getOrNull(activeEpIdx) ?: return ""
+            val pt = ep.partTitle.trim()
+            return if (pt.isNotBlank()) "P${ep.page}/${pages.size} · $pt" else "P${ep.page}/${pages.size}"
+        }
+
+    val displayTitleWithPart: String
+        get() {
+            val base = curCard?.title.orEmpty()
+            val part = currentPartLabel
+            return when {
+                part.isBlank() -> base
+                base.isBlank() -> part
+                else -> "$part  |  $base"
+            }
+        }
     val curStream: BiliStreamOption? get() = streams.getOrNull(activeStreamIdx)
 
     fun hasAnyOverlayOpen(): Boolean =

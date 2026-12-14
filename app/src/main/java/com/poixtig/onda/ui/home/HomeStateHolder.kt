@@ -49,7 +49,10 @@ data class CachedFeed(
     val items: List<BiliVideoCard> = emptyList(),
     val pgcItems: List<BiliPgcSearchItem> = emptyList(),
     val pageNum: Int = 1,
-    val hasMore: Boolean = true
+    val hasMore: Boolean = true,
+    val dynamicOffset: String = "",
+    val historyCursorMax: Long = 0L,
+    val historyCursorViewAt: Long = 0L
 )
 
 @Stable

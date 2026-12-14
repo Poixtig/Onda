@@ -16,6 +16,22 @@ class BiliApiClient(
     companion object {
         const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
         const val REFERER = "https://www.bilibili.com/"
+
+        internal fun parseCountText(raw: Any?): Long {
+            if (raw == null || raw === JSONObject.NULL) return 0L
+            if (raw is Number) return raw.toLong().coerceAtLeast(0L)
+            val s = raw.toString().trim().replace(",", "")
+            if (s.isEmpty() || s == "-" || s == "--" || s.equals("null", ignoreCase = true)) return 0L
+            return when {
+                s.endsWith("亿") || s.endsWith("億") ->
+                    (s.dropLast(1).trim().toDoubleOrNull()?.times(100_000_000.0)?.toLong() ?: 0L).coerceAtLeast(0L)
+                s.endsWith("万") || s.endsWith("萬") ->
+                    (s.dropLast(1).trim().toDoubleOrNull()?.times(10_000.0)?.toLong() ?: 0L).coerceAtLeast(0L)
+                s.endsWith("千") ->
+                    (s.dropLast(1).trim().toDoubleOrNull()?.times(1_000.0)?.toLong() ?: 0L).coerceAtLeast(0L)
+                else -> (s.toLongOrNull() ?: s.toDoubleOrNull()?.toLong() ?: 0L).coerceAtLeast(0L)
+            }
+        }
     }
 
     internal fun baseReq(url: String): Request.Builder {
@@ -98,17 +114,19 @@ class BiliApiClient(
             if (bvid.isBlank()) continue
             val owner = o.optJSONObject("owner")
             val stat = o.optJSONObject("stat")
+            val viewCnt = parseCountText(stat?.opt("view")).let { if (it > 0L) it else parseCountText(o.opt("play")) }
+            val dmCnt = parseCountText(stat?.opt("danmaku")).let { if (it > 0L) it else parseCountText(o.opt("video_review")) }
             out.add(BiliVideoCard(
                 bvid = bvid,
                 aid = o.optLong("aid", 0L),
                 cid = o.optLong("cid", 0L),
                 title = o.optString("title").cleanHtml(),
                 coverUrl = o.optString("pic").fixHttps(),
-                authorName = owner?.optString("name").orEmpty(),
-                authorMid = owner?.optLong("mid", 0L) ?: 0L,
-                durationSec = o.optLong("duration", 0L),
-                viewCount = stat?.optLong("view", 0L) ?: 0L,
-                danmakuCount = stat?.optLong("danmaku", 0L) ?: 0L,
+                authorName = owner?.optString("name").orEmpty().ifBlank { o.optString("author") },
+                authorMid = owner?.optLong("mid", 0L) ?: o.optLong("mid", 0L),
+                durationSec = o.optLong("duration", 0L).let { if (it > 0L) it else parseDurationStr(o.optString("duration")) },
+                viewCount = viewCnt,
+                danmakuCount = dmCnt,
                 pubDate = o.optLong("pubdate", 0L)
             ))
         }

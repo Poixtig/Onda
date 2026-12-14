@@ -127,4 +127,132 @@ class OndaCoreUnitTest {
         com.poixtig.onda.ui.player.switchVideoByDirection(next = true, ui = ui, settings = normalSettings, fromUpSpace = true)
         assertEquals(0, ui.currentIdx)
     }
+
+    @Test
+    fun parseCountTextHandlesNumbersChineseUnitsAndEdgeCases() {
+        assertEquals(0L, com.poixtig.onda.data.api.BiliApiClient.parseCountText(null))
+        assertEquals(0L, com.poixtig.onda.data.api.BiliApiClient.parseCountText("-"))
+        assertEquals(0L, com.poixtig.onda.data.api.BiliApiClient.parseCountText("--"))
+        assertEquals(0L, com.poixtig.onda.data.api.BiliApiClient.parseCountText("invalid"))
+        assertEquals(0L, com.poixtig.onda.data.api.BiliApiClient.parseCountText(-50))
+        assertEquals(217L, com.poixtig.onda.data.api.BiliApiClient.parseCountText("217"))
+        assertEquals(1234L, com.poixtig.onda.data.api.BiliApiClient.parseCountText("1,234"))
+        assertEquals(14_000L, com.poixtig.onda.data.api.BiliApiClient.parseCountText("1.4万"))
+        assertEquals(120_000_000L, com.poixtig.onda.data.api.BiliApiClient.parseCountText(" 1.2亿 "))
+        assertEquals(2_500L, com.poixtig.onda.data.api.BiliApiClient.parseCountText("2.5千"))
+        assertEquals(98765L, com.poixtig.onda.data.api.BiliApiClient.parseCountText(98765))
+    }
+
+    @Test
+    fun applyVideoStatsEnrichesMissingStatsWithoutOverwritingExisting() {
+        val c1 = com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV1", aid = 101L, title = "History1", coverUrl = "", authorName = "UP1")
+        val c2 = com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV2", aid = 102L, title = "History2", coverUrl = "", authorName = "UP2", viewCount = 500L, danmakuCount = 12L)
+        val c3 = com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV3", aid = 103L, title = "History3", coverUrl = "", authorName = "UP3")
+        val merged = com.poixtig.onda.data.api.applyVideoStats(
+            listOf(c1, c2, c3),
+            mapOf(101L to (12345L to 67L), 102L to (99999L to 888L))
+        )
+        assertEquals(12345L, merged[0].viewCount)
+        assertEquals(67L, merged[0].danmakuCount)
+        assertEquals(500L, merged[1].viewCount)
+        assertEquals(12L, merged[1].danmakuCount)
+        assertEquals(0L, merged[2].viewCount)
+    }
+
+    @Test
+    fun multiPartAndCollectionVideosAdvanceInOrderOnVideoEndedAndSwitch() {
+        val cards = listOf(
+            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV_MULTI", aid = 1L, title = "MultiPart", coverUrl = "", authorName = "UP_A"),
+            com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV_OTHER", aid = 2L, title = "OtherVideo", coverUrl = "", authorName = "UP_B")
+        )
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        val ui = com.poixtig.onda.ui.player.OndaPlayerUiState(cards, 0, scope)
+        val pages = listOf(
+            com.poixtig.onda.data.api.BiliPageEpisode(cid = 11L, page = 1, partTitle = "Part 1", durationSec = 120L),
+            com.poixtig.onda.data.api.BiliPageEpisode(cid = 12L, page = 2, partTitle = "Part 2", durationSec = 150L),
+            com.poixtig.onda.data.api.BiliPageEpisode(cid = 13L, page = 3, partTitle = "Part 3", durationSec = 180L)
+        )
+        ui.detail = com.poixtig.onda.data.api.BiliVideoDetail(
+            bvid = "BV_MULTI", aid = 1L, cid = 11L, title = "MultiPart", desc = "",
+            authorName = "UP_A", authorMid = 10L, likeCount = 0L, pages = pages
+        )
+        val autoSettings = com.poixtig.onda.data.prefs.OndaSettings(autoPlayNext = true)
+
+        // Verify current part label & display title for P1 and P2
+        assertEquals("P1/3 · Part 1", ui.currentPartLabel)
+        assertEquals("P1/3 · Part 1  |  MultiPart", ui.displayTitleWithPart)
+
+        // P1 -> P2 -> P3 sequentially (stay on currentIdx = 0)
+        com.poixtig.onda.ui.player.advanceOnVideoEnded(ui, autoSettings, fromUpSpace = false)
+        assertEquals(0, ui.currentIdx)
+        assertEquals(1, ui.activeEpIdx)
+
+        com.poixtig.onda.ui.player.advanceOnVideoEnded(ui, autoSettings, fromUpSpace = false)
+        assertEquals(0, ui.currentIdx)
+        assertEquals(2, ui.activeEpIdx)
+
+        // Manual switch back P3 -> P2
+        com.poixtig.onda.ui.player.switchVideoByDirection(next = false, ui = ui, settings = autoSettings, fromUpSpace = false)
+        assertEquals(0, ui.currentIdx)
+        assertEquals(1, ui.activeEpIdx)
+
+        // Manual switch forward P2 -> P3
+        com.poixtig.onda.ui.player.switchVideoByDirection(next = true, ui = ui, settings = autoSettings, fromUpSpace = false)
+        assertEquals(0, ui.currentIdx)
+        assertEquals(2, ui.activeEpIdx)
+
+        // Auto-advance disabled -> stays on P3
+        com.poixtig.onda.ui.player.advanceOnVideoEnded(ui, com.poixtig.onda.data.prefs.OndaSettings(autoPlayNext = false), fromUpSpace = false)
+        assertEquals(0, ui.currentIdx)
+        assertEquals(2, ui.activeEpIdx)
+
+        // Finishing last P (P3) -> moves to next video in queue AND resets activeEpIdx to 0
+        com.poixtig.onda.ui.player.advanceOnVideoEnded(ui, autoSettings, fromUpSpace = false)
+        assertEquals(1, ui.currentIdx)
+        assertEquals(0, ui.activeEpIdx)
+
+        // UGC collection auto-advance: finishing ep1 switches queue to collection ep2
+        val colEp1 = com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV_COL1", aid = 21L, title = "Col1", coverUrl = "", authorName = "UP_C")
+        val colEp2 = com.poixtig.onda.data.api.BiliVideoCard(bvid = "BV_COL2", aid = 22L, title = "Col2", coverUrl = "", authorName = "UP_C")
+        val uiCol = com.poixtig.onda.ui.player.OndaPlayerUiState(listOf(colEp1, cards[1]), 0, scope)
+        uiCol.detail = com.poixtig.onda.data.api.BiliVideoDetail(
+            bvid = "BV_COL1", aid = 21L, cid = 211L, title = "Col1", desc = "",
+            authorName = "UP_C", authorMid = 20L, likeCount = 0L,
+            pages = listOf(com.poixtig.onda.data.api.BiliPageEpisode(211L, 1, "P1", 100L)),
+            ugcSeasonTitle = "Series",
+            ugcSeasonEpisodes = listOf(colEp1, colEp2)
+        )
+        com.poixtig.onda.ui.player.advanceOnVideoEnded(uiCol, autoSettings, fromUpSpace = false)
+        assertEquals(1, uiCol.currentIdx)
+        assertEquals(0, uiCol.activeEpIdx)
+        assertEquals("BV_COL2", uiCol.curCard?.bvid)
+    }
+
+    @Test
+    fun selectStreamUrlDeduplicatesHostsAndNeverRetriesPenalizedHost() {
+        OndaCdnHealthTracker.reset()
+        val uA1 = "https://upos-sz-mirrorcosb.bilivideo.com/a1.m4s"
+        val uA2 = "https://upos-sz-mirrorcosb.bilivideo.com/a2.m4s"
+        val uB = "https://upos-sz-mirrorcos.bilivideo.com/b.m4s"
+        val uC = "https://upos-sz-mirrorali.bilivideo.com/c.m4s"
+        val all = listOf(uA1, uA2, uB, uC)
+        val t0 = 5_000_000L
+
+        assertEquals(3, OndaCdnHealthTracker.distinctHostCount(all))
+
+        // Attempt 0 -> picks A
+        val pick0 = OndaCdnHealthTracker.selectStreamUrl(all, backupIdx = 0, nowMs = t0)
+        assertEquals(uA1, pick0)
+
+        // A stalls -> Attempt 1 must pick B (not A2!)
+        OndaCdnHealthTracker.recordStall(pick0, t0 + 100L)
+        val pick1 = OndaCdnHealthTracker.selectStreamUrl(all, backupIdx = 1, excludeHost = OndaCdnHealthTracker.extractHost(pick0), nowMs = t0 + 200L)
+        assertEquals(uB, pick1)
+
+        // B stalls -> Attempt 2 must pick C (never back to penalized A!)
+        OndaCdnHealthTracker.recordStall(pick1, t0 + 300L)
+        val pick2 = OndaCdnHealthTracker.selectStreamUrl(all, backupIdx = 2, excludeHost = OndaCdnHealthTracker.extractHost(pick1), nowMs = t0 + 400L)
+        assertEquals(uC, pick2)
+        OndaCdnHealthTracker.reset()
+    }
 }

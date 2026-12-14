@@ -117,27 +117,8 @@ fun OndaPlayerScreen(
                 if (stNow.sleepTimerMinutes == -1) {
                     app.preferences.update { it.copy(sleepTimerMinutes = 0) }
                     ui.showToast("已播完本集，自动停止连播")
-                } else if (fromUpSpace) {
-                    when (stNow.upBingeMode) {
-                        UpBingeMode.ASCENDING -> {
-                            if (ui.currentIdx > 0) {
-                                ui.currentIdx--
-                                ui.showToast("正序连播：下一条更新（剩余 ${ui.currentIdx} 条）")
-                            } else {
-                                ui.showToast("已追完该 UP 主全部最新更新")
-                            }
-                        }
-                        UpBingeMode.DESCENDING -> {
-                            if (ui.currentIdx + 1 < ui.queue.size) {
-                                ui.currentIdx++
-                            } else {
-                                ui.showToast("已是已加载的最早投稿")
-                            }
-                        }
-                        UpBingeMode.OFF -> Unit
-                    }
-                } else if (stNow.autoPlayNext && ui.currentIdx + 1 < ui.queue.size) {
-                    ui.currentIdx++
+                } else {
+                    advanceOnVideoEnded(ui = ui, settings = stNow, fromUpSpace = fromUpSpace)
                 }
             },
             onErrorFallback = errCb@{ err ->
@@ -145,7 +126,8 @@ fun OndaPlayerScreen(
                 if (host == null || !host.isAppForeground || isBackgrounded) return@errCb
                 val curOpt = ui.curStream
                 val isDecodeErr = OndaCdnHealthTracker.isDecodeError(err)
-                val canTryBackupCdn = curOpt != null && ui.activeBackupIdx < curOpt.backupVideoUrls.size.coerceAtMost(2)
+                val maxBackupErr = if (curOpt != null) (OndaCdnHealthTracker.distinctHostCount(listOf(curOpt.videoUrl) + curOpt.backupVideoUrls) - 1).coerceIn(0, 2) else 0
+                val canTryBackupCdn = curOpt != null && ui.activeBackupIdx < maxBackupErr
                 if (!isDecodeErr && canTryBackupCdn) {
                     ui.activeBackupIdx++
                     ui.showToast("切换健康备用线路重试中...")
@@ -290,22 +272,22 @@ fun OndaPlayerScreen(
     }
 
     // First-Frame (3.2s fast-switch / 5.5s hard cap) + Mid-Playback (4.5s) Stall Watchdog
-    LaunchedEffect(ui.currentIdx, ui.activeStreamIdx, ui.activeBackupIdx, ui.triedAltCodec, playerState.isBuffering, playerState.videoWidth, isBackgrounded) {
+    LaunchedEffect(ui.currentIdx, ui.activeEpIdx, ui.activeStreamIdx, ui.activeBackupIdx, ui.triedAltCodec, playerState.isBuffering, playerState.firstFrameRendered, isBackgrounded) {
         val curOpt = ui.curStream
         val cNow = ui.curCard
         if (isBackgrounded || !playerHost.isAppForeground || curOpt == null || curOpt.isLocked) return@LaunchedEffect
         if (!playerState.isBuffering || !playerHost.exoPlayer.playWhenReady) return@LaunchedEffect
 
-        val maxBackup = curOpt.backupVideoUrls.size.coerceAtMost(3)
-        if (playerState.videoWidth == 0) {
+        val maxBackup = (OndaCdnHealthTracker.distinctHostCount(listOf(curOpt.videoUrl) + curOpt.backupVideoUrls) - 1).coerceIn(0, 2)
+        if (!playerState.firstFrameRendered) {
             delay(3_200L)
             if (!playerHost.isAppForeground || isBackgrounded) return@LaunchedEffect
-            if (playerHost.state.value.isBuffering && playerHost.state.value.videoWidth == 0 && playerHost.exoPlayer.playWhenReady) {
+            if (playerHost.state.value.isBuffering && !playerHost.state.value.firstFrameRendered && playerHost.exoPlayer.playWhenReady) {
                 val bufferedAhead = (playerHost.exoPlayer.bufferedPosition - playerHost.exoPlayer.currentPosition).coerceAtLeast(0L)
                 if (bufferedAhead >= 1_200L) {
                     delay(2_300L)
                 }
-                if (playerHost.isAppForeground && !isBackgrounded && playerHost.state.value.isBuffering && playerHost.state.value.videoWidth == 0 && playerHost.exoPlayer.playWhenReady) {
+                if (playerHost.isAppForeground && !isBackgrounded && playerHost.state.value.isBuffering && !playerHost.state.value.firstFrameRendered && playerHost.exoPlayer.playWhenReady) {
                     playerHost.markCurrentHostStalled()
                     if (ui.activeBackupIdx < maxBackup) {
                         ui.activeBackupIdx++
@@ -322,13 +304,18 @@ fun OndaPlayerScreen(
             }
         } else {
             delay(4_500L)
-            if (playerHost.isAppForeground && !isBackgrounded && playerHost.state.value.isBuffering && playerHost.state.value.videoWidth > 0 && playerHost.exoPlayer.playWhenReady) {
+            if (playerHost.isAppForeground && !isBackgrounded && playerHost.state.value.isBuffering && playerHost.state.value.firstFrameRendered && playerHost.exoPlayer.playWhenReady) {
                 playerHost.markCurrentHostStalled()
                 if (ui.activeBackupIdx < maxBackup) {
                     ui.activeBackupIdx++
                     ui.showToast("当前节点卡顿，自动切换流畅线路...")
                     if (cNow?.isLive == true) playerHost.playLiveStream(curOpt, ui.activeBackupIdx)
                     else playerHost.playStream(curOpt, playerHost.exoPlayer.currentPosition.coerceAtLeast(0L), settings.playbackSpeed, ui.activeBackupIdx, useAltCodec = ui.triedAltCodec, forceStandardAudio = ui.triedAacAudioFallback)
+                } else if (!ui.triedAltCodec && curOpt.altVideoUrl.isNotBlank() && cNow?.isLive != true) {
+                    ui.triedAltCodec = true
+                    ui.activeBackupIdx = 0
+                    ui.showToast("当前节点持续卡顿，自动切换兼容编码...")
+                    playerHost.playStream(curOpt, playerHost.exoPlayer.currentPosition.coerceAtLeast(0L), settings.playbackSpeed, 0, useAltCodec = true, forceStandardAudio = ui.triedAacAudioFallback)
                 }
             }
         }
@@ -386,7 +373,13 @@ fun OndaPlayerScreen(
     // Load video detail + playurl + danmaku + related videos
     LaunchedEffect(ui.currentIdx, ui.activeEpIdx, settings.effectiveCodecPref) {
         val card = ui.curCard ?: return@LaunchedEffect
-        ui.loadingHint = "正在加载：${card.title.take(18)}"
+        val reuseEp = if (ui.detail?.bvid == card.bvid) ui.detail?.pages?.getOrNull(ui.activeEpIdx) else null
+        ui.loadingHint = if (reuseEp != null && (ui.detail?.pages?.size ?: 0) > 1) {
+            val pt = reuseEp.partTitle.trim()
+            if (pt.isNotBlank()) "正在加载 P${reuseEp.page}：${pt.take(16)}" else "正在加载 P${reuseEp.page}..."
+        } else {
+            "正在加载：${card.title.take(18)}"
+        }
         ui.pausedBarVisible = false
         ui.detailSheetOpen = false; ui.collectionSheetOpen = false; ui.pagePickerOpen = false
         ui.cancelSeekPreview(playerHost)
@@ -411,10 +404,14 @@ fun OndaPlayerScreen(
             scope.launch { delay(3_000L); ui.showTitleBanner = false }
             return@LaunchedEffect
         }
-        val canParallelPlay = !card.isPgc && card.cid > 0L && ui.activeEpIdx == 0 && card.bvid.isNotBlank()
+        val reuseDetail = !card.isPgc && card.bvid.isNotBlank() && ui.detail?.bvid == card.bvid
+        val canParallelPlay = !card.isPgc && !reuseDetail && card.cid > 0L && ui.activeEpIdx == 0 && card.bvid.isNotBlank()
         val d: BiliVideoDetail?
         val preBundleResult: Result<BiliPlayBundle>?
-        if (canParallelPlay) {
+        if (reuseDetail) {
+            d = ui.detail
+            preBundleResult = null
+        } else if (canParallelPlay) {
             val pair = coroutineScope {
                 val dDef = async { app.apiClient.fetchVideoDetail(card.bvid).getOrNull() }
                 val bDef = async {
@@ -431,6 +428,14 @@ fun OndaPlayerScreen(
         ui.detail = d
         if (d != null && d.dimWidth > 0 && d.dimHeight > 0) {
             playerHost.setInitialHintRatio(d.dimWidth, d.dimHeight, d.dimRotate)
+        }
+        // When opening a multi-part video from History at a specific cid (e.g. P3), align activeEpIdx before playback
+        if (!reuseDetail && d != null && d.pages.size > 1 && card.cid > 0L && ui.activeEpIdx == 0) {
+            val matchedEpIdx = d.pages.indexOfFirst { it.cid == card.cid }
+            if (matchedEpIdx > 0) {
+                ui.activeEpIdx = matchedEpIdx
+                return@LaunchedEffect
+            }
         }
         val targetCid = d?.pages?.getOrNull(ui.activeEpIdx)?.cid ?: d?.cid ?: card.cid
         if (targetCid <= 0L && !card.isPgc) {
@@ -458,7 +463,8 @@ fun OndaPlayerScreen(
         ui.triedDurlFallback = false
         ui.restartPromptJob?.cancel()
         ui.restartPromptVisible = false
-        val estDurMs = card.durationSec * 1000L
+        val epDurSec = d?.pages?.getOrNull(ui.activeEpIdx)?.durationSec?.takeIf { it > 0L } ?: card.durationSec
+        val estDurMs = epDurSec * 1000L
         val nearEnd = estDurMs > 25_000L && (bundle.resumeMs >= estDurMs - 20_000L || bundle.resumeMs.toFloat() / estDurMs.toFloat() >= 0.92f)
         val startMs = when {
             bundle.resumeMs <= 3_000L -> 0L
@@ -948,6 +954,9 @@ fun OndaPlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(curCard?.title.orEmpty(), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (ui.currentPartLabel.isNotBlank()) {
+                    Text(ui.currentPartLabel, color = Color(0xF2FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 val pub = formatPubDate(ui.detail?.pubDate ?: curCard?.pubDate ?: 0L)
                 val pubPart = if (pub.isNotBlank()) "  ·  发布于 $pub" else ""
                 Text("UP · ${curCard?.authorName.orEmpty()}$pubPart  ·  ${curStream?.displayLabel ?: settings.qualityPref.label}", color = p.pink, fontSize = 12.sp)

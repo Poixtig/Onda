@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -311,18 +312,30 @@ internal fun BoxScope.OndaPlayerMenuOverlay(
                         }
                         "episodes" -> {
                             val eps: List<BiliPageEpisode> = ui.detail?.pages.orEmpty()
-                            Text("分 P 选集 (${eps.size})", color = Color(0xCCFFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                                items(eps.size) { i ->
+                            val curEp = ui.activeEpIdx.coerceIn(0, (eps.size - 1).coerceAtLeast(0))
+                            val epRowState = rememberLazyListState(initialFirstVisibleItemIndex = (curEp - 1).coerceAtLeast(0))
+                            LaunchedEffect(curEp, eps.size) {
+                                if (eps.isNotEmpty()) {
+                                    runCatching { epRowState.scrollToItem((curEp - 1).coerceAtLeast(0)) }
+                                    repeat(16) {
+                                        delay(30)
+                                        if (runCatching { subPanelFirstFocus.requestFocus(); true }.getOrDefault(false)) return@LaunchedEffect
+                                    }
+                                }
+                            }
+                            Text("分 P 选集 (当前 P${curEp + 1}/${eps.size})", color = Color(0xCCFFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            LazyRow(state = epRowState, horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                                items(eps.size, key = { eps[it].cid }) { i ->
                                     val ep = eps[i]
                                     OndaFocusPill(
                                         "P${ep.page} ${ep.partTitle.take(14)}",
-                                        active = (i == ui.activeEpIdx),
-                                        modifier = if (i == 0) Modifier.focusRequester(subPanelFirstFocus) else Modifier
+                                        active = (i == curEp),
+                                        modifier = if (i == curEp) Modifier.focusRequester(subPanelFirstFocus) else Modifier
                                     ) {
                                         ui.activeEpIdx = i
                                         activeSubPanel = ""
                                         ui.menuDrawerOpen = false
+                                        runCatching { ui.rootFocus.requestFocus() }
                                     }
                                 }
                             }
@@ -473,7 +486,7 @@ internal fun BoxScope.OndaPlayerMenuOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        curCard?.title?.ifBlank { "播放控制" } ?: "播放控制",
+                        ui.displayTitleWithPart.ifBlank { "播放控制" },
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,

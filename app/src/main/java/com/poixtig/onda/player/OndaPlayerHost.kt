@@ -115,6 +115,45 @@ object OndaCdnHealthTracker {
             .map { it.value }
     }
 
+    fun distinctHostCount(urls: List<String>): Int {
+        val clean = urls.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return 0
+        val hosts = LinkedHashSet<String>()
+        for (u in clean) {
+            val h = extractHost(u)
+            hosts.add(h.ifBlank { u })
+        }
+        return hosts.size
+    }
+
+    /**
+     * Picks the healthiest URL deduplicated by host.
+     * On failover (backupIdx > 0), always picks the highest-ranked URL whose host differs from
+     * excludeHost rather than indexing into a re-sorted list (which would re-select penalized hosts).
+     */
+    fun selectStreamUrl(
+        urls: List<String>,
+        backupIdx: Int,
+        excludeHost: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        val ranked = rankUrls(urls, nowMs)
+        if (ranked.isEmpty()) return ""
+        val seenHosts = HashSet<String>()
+        val byHost = ArrayList<String>(ranked.size)
+        for (u in ranked) {
+            val h = extractHost(u)
+            if (h.isBlank() || seenHosts.add(h)) byHost.add(u)
+        }
+        if (backupIdx <= 0) return byHost.first()
+        val ex = excludeHost.lowercase()
+        if (ex.isNotBlank()) {
+            val alt = byHost.firstOrNull { extractHost(it) != ex }
+            if (alt != null) return alt
+        }
+        return byHost.first()
+    }
+
     fun isDecodeError(detail: String): Boolean {
         val u = detail.uppercase()
         return u.contains("DECOD") || u.contains("MEDIACODEC") || u.contains("AUDIO_TRACK") || u.contains("PARSING_CONTAINER")
@@ -363,16 +402,18 @@ class OndaPlayerHost(
         _state.update { it.copy(isBuffering = true, errorMsg = null, playbackSpeed = speed, realtimeBytesPerSec = 0L, firstFrameRendered = false) }
         lastSampleBytes = transferredBytes.get()
         lastSampleTimeMs = SystemClock.elapsedRealtime()
-        val rankedV = OndaCdnHealthTracker.rankUrls(listOf(option.videoUrl) + option.backupVideoUrls)
+        val prevVHost = if (backupIdx > 0) OndaCdnHealthTracker.extractHost(lastVideoUrl) else ""
+        val selectedV = OndaCdnHealthTracker.selectStreamUrl(listOf(option.videoUrl) + option.backupVideoUrls, backupIdx, excludeHost = prevVHost)
         val vUrl = when {
             useAltCodec && option.altVideoUrl.isNotBlank() -> option.altVideoUrl
-            rankedV.isNotEmpty() -> rankedV[backupIdx.coerceIn(0, rankedV.lastIndex)]
+            selectedV.isNotBlank() -> selectedV
             else -> option.videoUrl
         }
-        val rankedA = OndaCdnHealthTracker.rankUrls(listOf(option.audioUrl) + option.backupAudioUrls)
+        val prevAHost = if (backupIdx > 0) OndaCdnHealthTracker.extractHost(lastAudioUrl) else ""
+        val selectedA = OndaCdnHealthTracker.selectStreamUrl(listOf(option.audioUrl) + option.backupAudioUrls, backupIdx, excludeHost = prevAHost)
         val aUrl = when {
             forceStandardAudio && option.backupAudioUrls.isNotEmpty() -> option.backupAudioUrls.last()
-            rankedA.isNotEmpty() -> rankedA[backupIdx.coerceIn(0, rankedA.lastIndex)]
+            selectedA.isNotBlank() -> selectedA
             else -> option.audioUrl
         }
         lastVideoUrl = vUrl
@@ -399,8 +440,8 @@ class OndaPlayerHost(
         _state.update { it.copy(isBuffering = true, errorMsg = null, playbackSpeed = 1.0f, realtimeBytesPerSec = 0L, durationMs = 0L, firstFrameRendered = false) }
         lastSampleBytes = transferredBytes.get()
         lastSampleTimeMs = SystemClock.elapsedRealtime()
-        val rankedLive = OndaCdnHealthTracker.rankUrls(listOf(option.videoUrl) + option.backupVideoUrls)
-        val url = if (rankedLive.isNotEmpty()) rankedLive[backupIdx.coerceIn(0, rankedLive.lastIndex)] else option.videoUrl
+        val prevHost = if (backupIdx > 0) OndaCdnHealthTracker.extractHost(lastVideoUrl) else ""
+        val url = OndaCdnHealthTracker.selectStreamUrl(listOf(option.videoUrl) + option.backupVideoUrls, backupIdx, excludeHost = prevHost).ifBlank { option.videoUrl }
         lastVideoUrl = url
         lastAudioUrl = ""
         val isHls = url.contains(".m3u8", ignoreCase = true)

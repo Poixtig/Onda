@@ -52,6 +52,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
 import com.poixtig.onda.ui.components.OndaSkeletonGrid
+import com.poixtig.onda.ui.components.OndaVideoStatBar
 import com.poixtig.onda.ui.components.formatPubDate
 import com.poixtig.onda.ui.theme.LocalOndaPalette
 import kotlinx.coroutines.delay
@@ -395,21 +396,18 @@ fun OndaUpSpaceScreen(
                                     model = coverReq,
                                     contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
                                 )
-                                if (card.durationSec > 0L) {
-                                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(32.dp).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB000000)))))
-                                    val m = card.durationSec / 60L
-                                    val s = card.durationSec % 60L
-                                    Text(
-                                        "%02d:%02d".format(m, s),
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 6.dp, vertical = 4.dp)
-                                    )
-                                }
+                                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(36.dp).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB000000)))))
+                                OndaVideoStatBar(
+                                    viewCount = card.viewCount,
+                                    danmakuCount = card.danmakuCount,
+                                    durationSec = card.durationSec,
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
                             }
                             Text(card.title, color = if (f) p.pink else p.textPrimary, fontSize = 13.sp, fontWeight = if (f) FontWeight.SemiBold else FontWeight.Medium, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.5.sp)
-                            Text("▶ ${formatUpStat(card.viewCount)}${if (pt.isNotBlank()) " · $pt" else ""}", color = p.textSecondary, fontSize = 12.sp)
+                            if (pt.isNotBlank()) {
+                                Text(pt, color = p.textSecondary, fontSize = 12.sp)
+                            }
                         }
                     }
                     if (upState.hasMore) {

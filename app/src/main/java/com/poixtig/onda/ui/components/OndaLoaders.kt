@@ -227,7 +227,7 @@ fun OndaPlayerBufferLoader(label: String, speedText: String = "", modifier: Modi
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, color = Color(0xF2FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             if (speedText.isNotBlank()) {
-                Text(speedText, color = pink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(speedText, color = pink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
