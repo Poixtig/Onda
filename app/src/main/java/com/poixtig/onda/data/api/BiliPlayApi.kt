@@ -106,16 +106,36 @@ suspend fun BiliApiClient.fetchRelatedVideos(bvid: String): Result<List<BiliVide
 }
 
 
-suspend fun BiliApiClient.fetchPlayBundle(bvid: String, cid: Long, pref: QualityPref, codecPref: CodecPref): Result<BiliPlayBundle> = withContext(Dispatchers.IO) {
+/**
+ * Resolves cloud resume position (ms) from Bilibili `/x/player/wbi/v2` response.
+ * `last_play_time` is returned at the bvid level and bound to `last_play_cid`;
+ * only apply it when `last_play_cid` matches `targetCid` (or is absent/0).
+ */
+fun resolveCloudResumeMs(lastPlayCid: Long, lastPlayTimeMs: Long, targetCid: Long): Long {
+    if (lastPlayTimeMs <= 0L) return 0L
+    if (lastPlayCid > 0L && targetCid > 0L && lastPlayCid != targetCid) return 0L
+    return lastPlayTimeMs
+}
+
+suspend fun BiliApiClient.fetchPlayBundle(
+    bvid: String,
+    cid: Long,
+    pref: QualityPref,
+    codecPref: CodecPref,
+    fetchResume: Boolean = true
+): Result<BiliPlayBundle> = withContext(Dispatchers.IO) {
     ensureBootstrap()
     runCatching {
         val (resumeMs, data) = coroutineScope {
             val resumeDef = async(Dispatchers.IO) {
+                if (!fetchResume) return@async 0L
                 runCatching {
                     val q2 = BiliWbiSigner.signQuery(mapOf("bvid" to bvid, "cid" to cid.toString()))
                     httpClient.newCall(baseReq("https://api.bilibili.com/x/player/wbi/v2?$q2").get().build()).execute().use { r2 ->
                         val d2 = JSONObject(r2.body?.string().orEmpty()).optJSONObject("data")
-                        d2?.optLong("last_play_time", 0L) ?: 0L
+                        val lastCid = d2?.optLong("last_play_cid", 0L) ?: 0L
+                        val lastTime = d2?.optLong("last_play_time", 0L) ?: 0L
+                        resolveCloudResumeMs(lastCid, lastTime, cid)
                     }
                 }.getOrDefault(0L)
             }
@@ -225,7 +245,7 @@ suspend fun BiliApiClient.fetchPlayBundle(bvid: String, cid: Long, pref: Quality
                 }
             }
             if (out.isEmpty()) error("未解析到可用音视频流")
-            OndaDiagnostics.log("Player", "PlayUrl ok bvid=$bvid streams=${out.size} resumeMs=$resumeMs")
+            OndaDiagnostics.log("Player", "PlayUrl ok bvid=$bvid cid=$cid streams=${out.size} resumeMs=$resumeMs")
             if (out.isNotEmpty()) appendLockedQualities(data, out)
             BiliPlayBundle(out, resumeMs)
         }

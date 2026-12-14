@@ -113,6 +113,11 @@ fun OndaPlayerScreen(
                     ui.steinChoiceOverlayOpen = true
                     return@OndaPlayerHost
                 }
+                val finishedAid = ui.detail?.aid ?: ui.curCard?.aid ?: 0L
+                val finishedCid = ui.activeCid.takeIf { it > 0L } ?: ui.detail?.cid ?: 0L
+                if (finishedAid > 0L && finishedCid > 0L && ui.curCard?.isLive != true) {
+                    scope.launch { app.apiClient.reportHeartbeat(finishedAid, finishedCid, -1L) }
+                }
                 val stNow = app.preferences.settings.value
                 if (stNow.sleepTimerMinutes == -1) {
                     app.preferences.update { it.copy(sleepTimerMinutes = 0) }
@@ -370,9 +375,13 @@ fun OndaPlayerScreen(
         }
     }
 
+    var allowResumeForInitialAlign by remember { mutableStateOf(false) }
+
     // Load video detail + playurl + danmaku + related videos
     LaunchedEffect(ui.currentIdx, ui.activeEpIdx, settings.effectiveCodecPref) {
         val card = ui.curCard ?: return@LaunchedEffect
+        savedResumePosMs = 0L
+        ui.activeCid = 0L
         val reuseEp = if (ui.detail?.bvid == card.bvid) ui.detail?.pages?.getOrNull(ui.activeEpIdx) else null
         ui.loadingHint = if (reuseEp != null && (ui.detail?.pages?.size ?: 0) > 1) {
             val pt = reuseEp.partTitle.trim()
@@ -433,10 +442,13 @@ fun OndaPlayerScreen(
         if (!reuseDetail && d != null && d.pages.size > 1 && card.cid > 0L && ui.activeEpIdx == 0) {
             val matchedEpIdx = d.pages.indexOfFirst { it.cid == card.cid }
             if (matchedEpIdx > 0) {
+                allowResumeForInitialAlign = true
                 ui.activeEpIdx = matchedEpIdx
                 return@LaunchedEffect
             }
         }
+        val shouldFetchResume = !reuseDetail || allowResumeForInitialAlign
+        allowResumeForInitialAlign = false
         val targetCid = d?.pages?.getOrNull(ui.activeEpIdx)?.cid ?: d?.cid ?: card.cid
         if (targetCid <= 0L && !card.isPgc) {
             ui.loadingHint = "未获取到视频分P信息"
@@ -445,7 +457,7 @@ fun OndaPlayerScreen(
         val bundle = when {
             preBundleResult != null && targetCid == card.cid -> preBundleResult
             card.isPgc && card.epId > 0L -> app.apiClient.fetchPgcPlayBundle(card.epId, targetCid, settings.qualityPref, settings.effectiveCodecPref)
-            else -> app.apiClient.fetchPlayBundle(card.bvid, targetCid, settings.qualityPref, settings.effectiveCodecPref)
+            else -> app.apiClient.fetchPlayBundle(card.bvid, targetCid, settings.qualityPref, settings.effectiveCodecPref, fetchResume = shouldFetchResume)
         }
             .onFailure { ui.loadingHint = "解析失败：${it.message}"; ui.showToast("解析失败：${it.message}") }
             .getOrNull() ?: return@LaunchedEffect
@@ -465,21 +477,22 @@ fun OndaPlayerScreen(
         ui.restartPromptVisible = false
         val epDurSec = d?.pages?.getOrNull(ui.activeEpIdx)?.durationSec?.takeIf { it > 0L } ?: card.durationSec
         val estDurMs = epDurSec * 1000L
-        val nearEnd = estDurMs > 25_000L && (bundle.resumeMs >= estDurMs - 20_000L || bundle.resumeMs.toFloat() / estDurMs.toFloat() >= 0.92f)
+        val effectiveResumeMs = if (shouldFetchResume) bundle.resumeMs else 0L
+        val nearEnd = estDurMs > 25_000L && (effectiveResumeMs >= estDurMs - 20_000L || effectiveResumeMs.toFloat() / estDurMs.toFloat() >= 0.92f)
         val startMs = when {
-            bundle.resumeMs <= 3_000L -> 0L
+            effectiveResumeMs <= 3_000L -> 0L
             nearEnd -> {
                 ui.showToast("上次已接近播完，已从头播放")
                 0L
             }
             else -> {
-                ui.restartPromptFromMs = bundle.resumeMs
+                ui.restartPromptFromMs = effectiveResumeMs
                 ui.restartPromptVisible = true
                 ui.restartPromptJob = scope.launch {
                     delay(5_000L)
                     ui.restartPromptVisible = false
                 }
-                bundle.resumeMs
+                effectiveResumeMs
             }
         }
         ui.loadingHint = null
@@ -756,7 +769,10 @@ fun OndaPlayerScreen(
             }
             if ((tick == 2 || tick % 15 == 0) && ps.isPlaying) {
                 val d = ui.detail
-                if (d != null) scope.launch { app.apiClient.reportHeartbeat(d.aid, d.cid, posNow / 1000L) }
+                val cidToReport = ui.activeCid.takeIf { it > 0L } ?: d?.cid ?: 0L
+                if (d != null && cidToReport > 0L && ui.loadingHint == null) {
+                    scope.launch { app.apiClient.reportHeartbeat(d.aid, cidToReport, posNow / 1000L) }
+                }
             }
         }
     }

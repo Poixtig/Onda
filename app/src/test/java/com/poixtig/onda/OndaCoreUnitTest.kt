@@ -255,4 +255,17 @@ class OndaCoreUnitTest {
         assertEquals(uC, pick2)
         OndaCdnHealthTracker.reset()
     }
+
+    @Test
+    fun resolveCloudResumeMsRequiresMatchingCidForMultiPartVideos() {
+        // Matching cid -> resume allowed
+        assertEquals(201_000L, com.poixtig.onda.data.api.resolveCloudResumeMs(30107015L, 201_000L, 30107015L))
+        // Different cid (e.g. P1 -> P2) -> must NOT carry over P1's timestamp
+        assertEquals(0L, com.poixtig.onda.data.api.resolveCloudResumeMs(30107015L, 201_000L, 30107016L))
+        // Missing/0 last_play_cid -> fallback allowed if positive time
+        assertEquals(45_000L, com.poixtig.onda.data.api.resolveCloudResumeMs(0L, 45_000L, 30107016L))
+        // Zero or negative time -> 0
+        assertEquals(0L, com.poixtig.onda.data.api.resolveCloudResumeMs(30107015L, 0L, 30107015L))
+        assertEquals(0L, com.poixtig.onda.data.api.resolveCloudResumeMs(30107015L, -1L, 30107015L))
+    }
 }
