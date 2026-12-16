@@ -22,9 +22,14 @@ suspend fun BiliApiClient.searchVideos(keyword: String, page: Int = 1, order: St
                     .header("Origin", "https://search.bilibili.com")
                     .get().build()
             ).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val root = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+                val code = root.optInt("code", if (resp.isSuccessful) 0 else -1)
+                if (BiliApiClient.isWbiRiskControl(resp.code, code)) {
+                    refreshWbiOnRiskControl(resp.code, code)
+                }
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val root = JSONObject(resp.body?.string().orEmpty())
-                if (root.optInt("code", -1) != 0) error("code=${root.optInt("code")}")
+                if (code != 0) error("code=$code")
                 val arr = root.optJSONObject("data")?.optJSONArray("result") ?: return@use emptyList<BiliVideoCard>()
                 parseSearchVideoArray(arr)
             }
@@ -162,11 +167,24 @@ suspend fun BiliApiClient.fetchSearchSuggest(term: String): Result<List<String>>
 suspend fun BiliApiClient.searchUsers(keyword: String, page: Int = 1): Result<List<BiliUserSearchItem>> = withContext(Dispatchers.IO) {
     ensureBootstrap()
     runCatching {
-        val signed = BiliWbiSigner.signQuery(mapOf("search_type" to "bili_user", "keyword" to keyword, "page" to page.toString(), "page_size" to "20"))
-        val url = "https://api.bilibili.com/x/web-interface/wbi/search/type?$signed"
-        httpClient.newCall(baseReq(url).header("Referer", "https://search.bilibili.com/").get().build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("result") ?: return@use emptyList()
+        suspend fun callUsers(): Pair<Int, JSONObject> {
+            val signed = BiliWbiSigner.signQuery(mapOf("search_type" to "bili_user", "keyword" to keyword, "page" to page.toString(), "page_size" to "20"))
+            val url = "https://api.bilibili.com/x/web-interface/wbi/search/type?$signed"
+            return httpClient.newCall(baseReq(url).header("Referer", "https://search.bilibili.com/").get().build()).execute().use { resp ->
+                val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull() ?: JSONObject()
+                resp.code to root
+            }
+        }
+        var (httpCode, root) = callUsers()
+        val apiCode = root.optInt("code", 0)
+        if (BiliApiClient.isWbiRiskControl(httpCode, apiCode) && refreshWbiOnRiskControl(httpCode, apiCode)) {
+            val retry = callUsers()
+            httpCode = retry.first
+            root = retry.second
+        }
+        if (httpCode !in 200..299) error("HTTP $httpCode")
+        run {
+            val arr = root.optJSONObject("data")?.optJSONArray("result") ?: return@run emptyList()
             val out = ArrayList<BiliUserSearchItem>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -191,11 +209,24 @@ suspend fun BiliApiClient.searchUsers(keyword: String, page: Int = 1): Result<Li
 suspend fun BiliApiClient.searchLiveRooms(keyword: String, page: Int = 1): Result<List<BiliVideoCard>> = withContext(Dispatchers.IO) {
     ensureBootstrap()
     runCatching {
-        val signed = BiliWbiSigner.signQuery(mapOf("search_type" to "live_room", "keyword" to keyword, "page" to page.toString(), "page_size" to "20"))
-        val url = "https://api.bilibili.com/x/web-interface/wbi/search/type?$signed"
-        httpClient.newCall(baseReq(url).header("Referer", "https://search.bilibili.com/").get().build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("result") ?: return@use emptyList()
+        suspend fun callLive(): Pair<Int, JSONObject> {
+            val signed = BiliWbiSigner.signQuery(mapOf("search_type" to "live_room", "keyword" to keyword, "page" to page.toString(), "page_size" to "20"))
+            val url = "https://api.bilibili.com/x/web-interface/wbi/search/type?$signed"
+            return httpClient.newCall(baseReq(url).header("Referer", "https://search.bilibili.com/").get().build()).execute().use { resp ->
+                val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull() ?: JSONObject()
+                resp.code to root
+            }
+        }
+        var (httpCode, root) = callLive()
+        val apiCode = root.optInt("code", 0)
+        if (BiliApiClient.isWbiRiskControl(httpCode, apiCode) && refreshWbiOnRiskControl(httpCode, apiCode)) {
+            val retry = callLive()
+            httpCode = retry.first
+            root = retry.second
+        }
+        if (httpCode !in 200..299) error("HTTP $httpCode")
+        run {
+            val arr = root.optJSONObject("data")?.optJSONArray("result") ?: return@run emptyList()
             val out = ArrayList<BiliVideoCard>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue

@@ -353,6 +353,10 @@ private fun OndaLogExportModal(
     val closeFocus = remember { FocusRequester() }
     var modalFocused by remember { mutableStateOf(false) }
 
+    DisposableEffect(Unit) {
+        onDispose { app.lanLogServer.stop() }
+    }
+
     LaunchedEffect(genTick) {
         generating = true
         delay(120)

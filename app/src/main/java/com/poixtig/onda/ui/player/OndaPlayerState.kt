@@ -53,6 +53,7 @@ class OndaPlayerUiState(
     var activeBackupIdx by mutableIntStateOf(0)
     var triedAltCodec by mutableStateOf(false)
     var triedDurlFallback by mutableStateOf(false)
+    var triedStreamRefresh by mutableStateOf(false)
     var triedAacAudioFallback by mutableStateOf(false)
     var activeEpIdx by mutableIntStateOf(0)
     var loadingHint by mutableStateOf<String?>("正在解析视频...")

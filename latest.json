@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.24",
-  "versionCode": 90,
+  "versionName": "1.0.25",
+  "versionCode": 91,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.24/Onda-v1.0.24-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.24（WBI 风控密钥自愈、MT9653 Seek 提速、解码错误直降与暗黑阴影减负）：\n1. WBI 风控与密钥过期自愈：在播放地址、首页推荐与评论接口接入 HTTP 412 / API -352 / -403 / -412 识别，触发 15 秒冷却保护的密钥自动作废重拉与透明单次重试，消除长时挂机跨日签名失效；\n2. 4K Seek 与杜比视界容灾提速：播放器默认启用 SeekParameters.CLOSEST_SYNC 关键帧对齐，消除 MT9653 方向键快进解码整段 GOP 的卡顿；扩展解码异常识别（EXCEEDS_CAPABILITIES / DOLBY），遇硬件能力不匹配时直接降级编码或清晰度，不再空耗 CDN 重试；\n3. Mali-G52 MC1 暗黑模式残留阴影清理：移除系统更新弹窗、局域网日志弹窗、TV 键盘按键/候选词及 UP 主空间头卡在暗黑模式下的实时 shadow 离屏开销。",
-  "notes": "Onda v1.0.24（WBI 风控密钥自愈、MT9653 Seek 提速、解码错误直降与暗黑阴影减负）：\n1. WBI 风控与密钥过期自愈：在播放地址、首页推荐与评论接口接入 HTTP 412 / API -352 / -403 / -412 识别，触发 15 秒冷却保护的密钥自动作废重拉与透明单次重试，消除长时挂机跨日签名失效；\n2. 4K Seek 与杜比视界容灾提速：播放器默认启用 SeekParameters.CLOSEST_SYNC 关键帧对齐，消除 MT9653 方向键快进解码整段 GOP 的卡顿；扩展解码异常识别（EXCEEDS_CAPABILITIES / DOLBY），遇硬件能力不匹配时直接降级编码或清晰度，不再空耗 CDN 重试；\n3. Mali-G52 MC1 暗黑模式残留阴影清理：移除系统更新弹窗、局域网日志弹窗、TV 键盘按键/候选词及 UP 主空间头卡在暗黑模式下的实时 shadow 离屏开销。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.25/Onda-v1.0.25-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.25（CDN 签名过期无感刷新、满缓冲假死逃生、搜索 WBI 自愈与 32 位内存释放）：\n1. 播放链接过期自愈与满缓冲假死逃生：遇到 HTTP 403/410/416 鉴权失效时自动重拉当前分集播放地址并在原进度无缝续播；播放中若缓冲区已超 2.5s 仍卡住，自动轻推 50ms 打破 ExoPlayer 满缓冲死锁；\n2. 32 位进程与局域网服务资源治理：播放器退出时立即 clearMediaItems() 释放 DefaultAllocator 缓冲段，降低 4GB RAM 电视长时播放 OOM 风险；局域网日志弹窗关闭时自动释放 HTTP 端口；\n3. 搜索接口 WBI 风控自愈：视频、UP 主、直播间搜索接入 412/-352/-403/-412 密钥刷新与透明重试。",
+  "notes": "Onda v1.0.25（CDN 签名过期无感刷新、满缓冲假死逃生、搜索 WBI 自愈与 32 位内存释放）：\n1. 播放链接过期自愈与满缓冲假死逃生：遇到 HTTP 403/410/416 鉴权失效时自动重拉当前分集播放地址并在原进度无缝续播；播放中若缓冲区已超 2.5s 仍卡住，自动轻推 50ms 打破 ExoPlayer 满缓冲死锁；\n2. 32 位进程与局域网服务资源治理：播放器退出时立即 clearMediaItems() 释放 DefaultAllocator 缓冲段，降低 4GB RAM 电视长时播放 OOM 风险；局域网日志弹窗关闭时自动释放 HTTP 端口；\n3. 搜索接口 WBI 风控自愈：视频、UP 主、直播间搜索接入 412/-352/-403/-412 密钥刷新与透明重试。"
 }

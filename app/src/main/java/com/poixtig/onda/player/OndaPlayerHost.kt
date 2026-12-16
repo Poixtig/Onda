@@ -161,6 +161,13 @@ object OndaCdnHealthTracker {
             u.contains("DOLBY") || u.contains("NO_EXCEEDS") || u.contains("RENDERER")
     }
 
+    fun isExpiredHttpError(detail: String): Boolean {
+        val u = detail.uppercase()
+        return u.contains("RESPONSE CODE: 403") || u.contains("RESPONSE CODE: 410") ||
+            u.contains("RESPONSE CODE: 416") || u.contains("HTTP 403") ||
+            u.contains("HTTP 410") || u.contains("403") || u.contains("410")
+    }
+
     fun reset() { entries.clear(); latencyEwmaMs.clear() }
 }
 
@@ -532,6 +539,7 @@ class OndaPlayerHost(
         runCatching { surfaceView?.let { exoPlayer.clearVideoSurfaceView(it) } }
         runCatching { exoPlayer.clearVideoSurface() }
         runCatching { exoPlayer.stop() }
+        runCatching { exoPlayer.clearMediaItems() }
         runCatching { exoPlayer.release() }
         surfaceView = null
     }

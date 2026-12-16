@@ -334,4 +334,11 @@ class OndaCoreUnitTest {
         assertTrue(com.poixtig.onda.player.OndaCdnHealthTracker.isDecodeError("ERROR_CODE_DECODER_INIT_FAILED | MediaCodecVideoRenderer"))
         assertFalse(com.poixtig.onda.player.OndaCdnHealthTracker.isDecodeError("ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT | SocketTimeoutException"))
     }
+
+    @Test
+    fun cdnHealthTrackerDetectsExpiredHttpErrors() {
+        assertTrue(com.poixtig.onda.player.OndaCdnHealthTracker.isExpiredHttpError("ERROR_CODE_IO_BAD_HTTP_STATUS | Response code: 403"))
+        assertTrue(com.poixtig.onda.player.OndaCdnHealthTracker.isExpiredHttpError("HttpDataSourceException | HTTP 410 Gone"))
+        assertFalse(com.poixtig.onda.player.OndaCdnHealthTracker.isExpiredHttpError("ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT"))
+    }
 }

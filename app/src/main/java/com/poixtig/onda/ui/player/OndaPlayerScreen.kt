@@ -131,8 +131,36 @@ fun OndaPlayerScreen(
                 if (host == null || !host.isAppForeground || isBackgrounded) return@errCb
                 val curOpt = ui.curStream
                 val isDecodeErr = OndaCdnHealthTracker.isDecodeError(err)
+                val isExpiredHttp = !isDecodeErr && OndaCdnHealthTracker.isExpiredHttpError(err)
                 val maxBackupErr = if (curOpt != null) (OndaCdnHealthTracker.distinctHostCount(listOf(curOpt.videoUrl) + curOpt.backupVideoUrls) - 1).coerceIn(0, 2) else 0
                 val canTryBackupCdn = curOpt != null && ui.activeBackupIdx < maxBackupErr
+                val cCardRefresh = ui.curCard
+                if (isExpiredHttp && !ui.triedStreamRefresh && cCardRefresh != null && cCardRefresh.bvid.isNotBlank() && !cCardRefresh.isLive) {
+                    ui.triedStreamRefresh = true
+                    val resumeAt = host.exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val targetCid = ui.detail?.pages?.getOrNull(ui.activeEpIdx)?.cid ?: ui.detail?.cid ?: cCardRefresh.cid
+                    if (targetCid > 0L) {
+                        ui.showToast("播放链接已过期，正在无感刷新...")
+                        scope.launch {
+                            val fresh = if (cCardRefresh.isPgc && cCardRefresh.epId > 0L) {
+                                app.apiClient.fetchPgcPlayBundle(cCardRefresh.epId, targetCid, settings.qualityPref, settings.effectiveCodecPref)
+                            } else {
+                                app.apiClient.fetchPlayBundle(cCardRefresh.bvid, targetCid, settings.qualityPref, settings.effectiveCodecPref, fetchResume = false)
+                            }.getOrNull()
+                            if (fresh != null && fresh.streams.isNotEmpty() && host.isAppForeground && !isBackgrounded) {
+                                ui.streams = fresh.streams
+                                val nextIdx = host.pickBestStreamIndex(fresh.streams, settings.qualityPref)
+                                ui.activeStreamIdx = nextIdx
+                                ui.activeBackupIdx = 0
+                                host.playStream(fresh.streams[nextIdx], resumeAt, settings.playbackSpeed, 0, useAltCodec = ui.triedAltCodec, forceStandardAudio = ui.triedAacAudioFallback)
+                            } else if (canTryBackupCdn) {
+                                ui.activeBackupIdx++
+                                host.playStream(curOpt!!, resumeAt, settings.playbackSpeed, ui.activeBackupIdx, useAltCodec = ui.triedAltCodec, forceStandardAudio = ui.triedAacAudioFallback)
+                            }
+                        }
+                        return@errCb
+                    }
+                }
                 if (!isDecodeErr && canTryBackupCdn) {
                     ui.activeBackupIdx++
                     ui.showToast("切换健康备用线路重试中...")
@@ -310,6 +338,14 @@ fun OndaPlayerScreen(
         } else {
             delay(4_500L)
             if (playerHost.isAppForeground && !isBackgrounded && playerHost.state.value.isBuffering && playerHost.state.value.firstFrameRendered && playerHost.exoPlayer.playWhenReady) {
+                val ahead = (playerHost.exoPlayer.bufferedPosition - playerHost.exoPlayer.currentPosition).coerceAtLeast(0L)
+                if (ahead >= 2_500L && cNow?.isLive != true) {
+                    val nudgePos = playerHost.exoPlayer.currentPosition + 50L
+                    com.poixtig.onda.diag.OndaDiagnostics.log("Player", "Buffer livelock nudge ahead=${ahead}ms pos=$nudgePos")
+                    playerHost.seekTo(nudgePos)
+                    delay(1_200L)
+                    if (!playerHost.state.value.isBuffering || !playerHost.isAppForeground || isBackgrounded) return@LaunchedEffect
+                }
                 playerHost.markCurrentHostStalled()
                 if (ui.activeBackupIdx < maxBackup) {
                     ui.activeBackupIdx++
@@ -490,6 +526,7 @@ fun OndaPlayerScreen(
         ui.activeBackupIdx = 0
         ui.triedAltCodec = false
         ui.triedDurlFallback = false
+        ui.triedStreamRefresh = false
         ui.restartPromptJob?.cancel()
         ui.restartPromptVisible = false
         val epDurSec = d?.pages?.getOrNull(ui.activeEpIdx)?.durationSec?.takeIf { it > 0L } ?: card.durationSec
