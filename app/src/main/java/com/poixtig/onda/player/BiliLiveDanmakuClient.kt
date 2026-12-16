@@ -42,6 +42,8 @@ class BiliLiveDanmakuClient(
     private var mainJob: Job? = null
     private var heartbeatJob: Job? = null
     private var pollJob: Job? = null
+    private var reconnectJob: Job? = null
+    @Volatile private var reconnectAttempt = 0
     @Volatile private var wsConnected = false
     @Volatile private var activeRoomId = 0L
     private val sessionGen = java.util.concurrent.atomic.AtomicInteger(0)
@@ -65,7 +67,7 @@ class BiliLiveDanmakuClient(
             // 2. Connect real-time WebSocket (protover=2 zlib)
             val info = fetchDanmuInfo(roomId)
             if (info != null && isActive) {
-                connectWebSocket(roomId, info.first, info.second)
+                connectWebSocket(roomId, info.first, info.second, gen)
             }
 
             // 3. Lightweight fallback poller (only polls HTTP history if WS is disconnected)
@@ -86,6 +88,8 @@ class BiliLiveDanmakuClient(
         sessionGen.incrementAndGet()
         activeRoomId = 0L
         wsConnected = false
+        reconnectAttempt = 0
+        reconnectJob?.cancel(); reconnectJob = null
         heartbeatJob?.cancel(); heartbeatJob = null
         pollJob?.cancel(); pollJob = null
         mainJob?.cancel(); mainJob = null
@@ -186,7 +190,7 @@ class BiliLiveDanmakuClient(
         }
     }.getOrNull()
 
-    private fun connectWebSocket(roomId: Long, wsUrl: String, token: String) {
+    private fun connectWebSocket(roomId: Long, wsUrl: String, token: String, gen: Int) {
         val req = Request.Builder()
             .url(wsUrl)
             .header("User-Agent", BiliApiClient.USER_AGENT)
@@ -194,6 +198,11 @@ class BiliLiveDanmakuClient(
             .build()
         ws = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (sessionGen.get() != gen || activeRoomId != roomId) {
+                    runCatching { webSocket.close(1000, "stale") }
+                    return
+                }
+                reconnectAttempt = 0
                 wsConnected = true
                 OndaDiagnostics.log("LiveDM", "WS connected room=$roomId")
                 val realUid = uidProvider().coerceAtLeast(0L)
@@ -225,15 +234,36 @@ class BiliLiveDanmakuClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 wsConnected = false
                 OndaDiagnostics.log("LiveDM", "WS fail ${t.javaClass.simpleName}: ${t.message?.take(60)}")
+                scheduleReconnect(roomId, gen)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 wsConnected = false
+                if (code != 1000) scheduleReconnect(roomId, gen)
             }
         })
     }
 
+    private fun scheduleReconnect(roomId: Long, gen: Int) {
+        if (sessionGen.get() != gen || activeRoomId != roomId) return
+        if (reconnectJob?.isActive == true) return
+        val attempt = reconnectAttempt++
+        val backoffMs = computeReconnectBackoffMs(attempt)
+        reconnectJob = scope.launch(Dispatchers.IO) {
+            delay(backoffMs)
+            if (!isActive || sessionGen.get() != gen || activeRoomId != roomId || wsConnected) return@launch
+            val info = fetchDanmuInfo(roomId) ?: return@launch
+            if (!isActive || sessionGen.get() != gen || activeRoomId != roomId) return@launch
+            OndaDiagnostics.log("LiveDM", "WS reconnecting room=$roomId attempt=${attempt + 1} delay=${backoffMs}ms")
+            connectWebSocket(roomId, info.first, info.second, gen)
+        }
+    }
+
     companion object {
+        fun computeReconnectBackoffMs(attempt: Int): Long {
+            val shift = attempt.coerceIn(0, 4)
+            return (2_000L shl shift).coerceAtMost(30_000L)
+        }
         fun buildPacket(operation: Int, body: ByteArray, protoVer: Int = 1): ByteArray {
             val totalLen = 16 + body.size
             val buf = ByteBuffer.allocate(totalLen).order(ByteOrder.BIG_ENDIAN)

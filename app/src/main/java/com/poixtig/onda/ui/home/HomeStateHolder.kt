@@ -92,7 +92,7 @@ class OndaHomeState {
 
     val tabCache: MutableMap<String, CachedFeed> = java.util.Collections.synchronizedMap(
         object : LinkedHashMap<String, CachedFeed>(32, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedFeed>?): Boolean = size > 24
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedFeed>?): Boolean = size > 12
         }
     )
     val gridState = LazyGridState()

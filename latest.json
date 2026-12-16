@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.25",
-  "versionCode": 91,
+  "versionName": "1.0.26",
+  "versionCode": 92,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.25/Onda-v1.0.25-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.25（CDN 签名过期无感刷新、满缓冲假死逃生、搜索 WBI 自愈与 32 位内存释放）：\n1. 播放链接过期自愈与满缓冲假死逃生：遇到 HTTP 403/410/416 鉴权失效时自动重拉当前分集播放地址并在原进度无缝续播；播放中若缓冲区已超 2.5s 仍卡住，自动轻推 50ms 打破 ExoPlayer 满缓冲死锁；\n2. 32 位进程与局域网服务资源治理：播放器退出时立即 clearMediaItems() 释放 DefaultAllocator 缓冲段，降低 4GB RAM 电视长时播放 OOM 风险；局域网日志弹窗关闭时自动释放 HTTP 端口；\n3. 搜索接口 WBI 风控自愈：视频、UP 主、直播间搜索接入 412/-352/-403/-412 密钥刷新与透明重试。",
-  "notes": "Onda v1.0.25（CDN 签名过期无感刷新、满缓冲假死逃生、搜索 WBI 自愈与 32 位内存释放）：\n1. 播放链接过期自愈与满缓冲假死逃生：遇到 HTTP 403/410/416 鉴权失效时自动重拉当前分集播放地址并在原进度无缝续播；播放中若缓冲区已超 2.5s 仍卡住，自动轻推 50ms 打破 ExoPlayer 满缓冲死锁；\n2. 32 位进程与局域网服务资源治理：播放器退出时立即 clearMediaItems() 释放 DefaultAllocator 缓冲段，降低 4GB RAM 电视长时播放 OOM 风险；局域网日志弹窗关闭时自动释放 HTTP 端口；\n3. 搜索接口 WBI 风控自愈：视频、UP 主、直播间搜索接入 412/-352/-403/-412 密钥刷新与透明重试。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.26/Onda-v1.0.26-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.26（直播弹幕断线自动重连、更新包完整性校验与首页缓存瘦身）：\n1. 直播弹幕 WebSocket 指数退避重连：网络抖动断线后按 2s→4s→8s→16s→30s 自动重连实时弹幕流（受 sessionGen 防串房保护），不再永久降级为轮询；\n2. 自更新 APK 包体与包名校验：下载完成后校验安装包体积（≥512KB）与包名（com.poixtig.onda），防止镜像异常页触发系统错误安装；\n3. 首页 Tab 内存缓存上限收敛：将 tabCache LRU 上限由 24 收紧至 12，降低 32 位进程长时运行内存占用。",
+  "notes": "Onda v1.0.26（直播弹幕断线自动重连、更新包完整性校验与首页缓存瘦身）：\n1. 直播弹幕 WebSocket 指数退避重连：网络抖动断线后按 2s→4s→8s→16s→30s 自动重连实时弹幕流（受 sessionGen 防串房保护），不再永久降级为轮询；\n2. 自更新 APK 包体与包名校验：下载完成后校验安装包体积（≥512KB）与包名（com.poixtig.onda），防止镜像异常页触发系统错误安装；\n3. 首页 Tab 内存缓存上限收敛：将 tabCache LRU 上限由 24 收紧至 12，降低 32 位进程长时运行内存占用。"
 }

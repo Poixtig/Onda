@@ -341,4 +341,14 @@ class OndaCoreUnitTest {
         assertTrue(com.poixtig.onda.player.OndaCdnHealthTracker.isExpiredHttpError("HttpDataSourceException | HTTP 410 Gone"))
         assertFalse(com.poixtig.onda.player.OndaCdnHealthTracker.isExpiredHttpError("ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT"))
     }
+
+    @Test
+    fun liveDanmakuReconnectBackoffCapsAt30Seconds() {
+        assertEquals(2_000L, com.poixtig.onda.player.BiliLiveDanmakuClient.computeReconnectBackoffMs(0))
+        assertEquals(4_000L, com.poixtig.onda.player.BiliLiveDanmakuClient.computeReconnectBackoffMs(1))
+        assertEquals(8_000L, com.poixtig.onda.player.BiliLiveDanmakuClient.computeReconnectBackoffMs(2))
+        assertEquals(16_000L, com.poixtig.onda.player.BiliLiveDanmakuClient.computeReconnectBackoffMs(3))
+        assertEquals(30_000L, com.poixtig.onda.player.BiliLiveDanmakuClient.computeReconnectBackoffMs(4))
+        assertEquals(30_000L, com.poixtig.onda.player.BiliLiveDanmakuClient.computeReconnectBackoffMs(9))
+    }
 }

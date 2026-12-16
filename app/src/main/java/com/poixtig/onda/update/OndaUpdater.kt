@@ -292,6 +292,17 @@ object OndaUpdater {
                     }
                     if (partFile.length() < 500_000L) error("APK 文件不完整")
                     outFile.delete()
+                    if (partFile.length() < 512L * 1024L) {
+                        partFile.delete()
+                        error("安装包体积异常 (${partFile.length()} bytes)")
+                    }
+                    val pkgInfo = runCatching {
+                        context.packageManager.getPackageArchiveInfo(partFile.absolutePath, 0)
+                    }.getOrNull()
+                    if (pkgInfo != null && pkgInfo.packageName != context.packageName) {
+                        partFile.delete()
+                        error("安装包签名/包名不匹配 (${pkgInfo.packageName})")
+                    }
                     if (!partFile.renameTo(outFile)) {
                         partFile.copyTo(outFile, overwrite = true)
                         partFile.delete()
