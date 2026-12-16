@@ -273,7 +273,8 @@ fun OndaHomeScreen(
                         val shouldFilterDisliked = (homeState.activeTab == HomeTab.PARTITION) ||
                             (homeState.activeTab == HomeTab.HOME && (homeState.activeHomeSub == HomeSubTab.RECOMMEND || homeState.activeHomeSub == HomeSubTab.POPULAR))
                         val dislikedSet = if (shouldFilterDisliked) app.preferences.settings.value.dislikedBvids.toHashSet() else emptySet()
-                        val list = if (dislikedSet.isNotEmpty()) rawList.filterNot { it.bvid in dislikedSet } else rawList
+                        val filtered = if (dislikedSet.isNotEmpty()) rawList.filterNot { it.bvid in dislikedSet } else rawList
+                        val list = filtered.distinctBy { it.bvid.ifBlank { "${it.liveRoomId}_${it.title}" } }
                         val merged = if (isLoadMore) {
                             val seen = homeState.items.map { it.bvid }.toHashSet()
                             homeState.items + list.filter { it.bvid !in seen }
@@ -740,13 +741,13 @@ fun OndaHomeScreen(
                         contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(homeState.items, key = { _, item -> item.bvid.ifBlank { "${item.liveRoomId}_${item.title.hashCode()}" } }, contentType = { _, _ -> "video" }) { idx, item ->
+                        itemsIndexed(homeState.items, key = { idx, item -> "${item.bvid.ifBlank { "${item.liveRoomId}_${item.title.hashCode()}" }}#$idx" }, contentType = { _, _ -> "video" }) { idx, item ->
                             val req = remember(idx) { cardRequesters.getOrPut(idx) { FocusRequester() } }
                             val bvidKey = item.bvid.ifBlank { "${item.liveRoomId}_${item.title.hashCode()}" }
                             val bvidReq = remember(bvidKey) { bvidFocusMap.getOrPut(bvidKey) { FocusRequester() } }
                             HomeVideoCard(
                                 card = item,
-                                modifier = Modifier.animateItem().focusRequester(req).focusRequester(bvidReq),
+                                modifier = Modifier.focusRequester(req).focusRequester(bvidReq),
                                 onLongClick = {
                                     val canDislikeHere = (homeState.activeTab == HomeTab.PARTITION) ||
                                         (homeState.activeTab == HomeTab.HOME && (homeState.activeHomeSub == HomeSubTab.RECOMMEND || homeState.activeHomeSub == HomeSubTab.POPULAR))

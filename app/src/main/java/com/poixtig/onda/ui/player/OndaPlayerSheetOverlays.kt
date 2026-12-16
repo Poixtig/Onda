@@ -124,7 +124,7 @@ internal fun OndaPlayerSheetOverlays(
                     OndaFocusPill("关闭") { ui.pagePickerOpen = false; runCatching { ui.rootFocus.requestFocus() } }
                 }
                 LazyColumn(state = pageListState, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                    items(pages.size, key = { pages[it].cid }) { pIdx ->
+                    items(pages.size, key = { "page_${pages[it].cid}_$it" }) { pIdx ->
                         val pg = pages[pIdx]
                         val isCur = (pIdx == curPageIdx)
                         var f by remember { mutableStateOf(false) }
@@ -202,7 +202,7 @@ internal fun OndaPlayerSheetOverlays(
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(eps.size, key = { eps[it].bvid }) { eIdx ->
+                    items(eps.size, key = { "col_${eps[it].bvid}_${eps[it].cid}_$it" }) { eIdx ->
                         val epCard = eps[eIdx]
                         val isCur = epCard.bvid == curBvidNow
                         var f by remember { mutableStateOf(false) }

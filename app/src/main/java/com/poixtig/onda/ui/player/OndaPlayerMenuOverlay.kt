@@ -325,7 +325,7 @@ internal fun BoxScope.OndaPlayerMenuOverlay(
                             }
                             Text("分 P 选集 (当前 P${curEp + 1}/${eps.size})", color = Color(0xCCFFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             LazyRow(state = epRowState, horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                                items(eps.size, key = { eps[it].cid }) { i ->
+                                items(eps.size, key = { "ep_${eps[it].cid}_$it" }) { i ->
                                     val ep = eps[i]
                                     OndaFocusPill(
                                         "P${ep.page} ${ep.partTitle.take(14)}",

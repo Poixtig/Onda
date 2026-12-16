@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.26",
-  "versionCode": 92,
+  "versionName": "1.0.27",
+  "versionCode": 93,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.26/Onda-v1.0.26-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.26（直播弹幕断线自动重连、更新包完整性校验与首页缓存瘦身）：\n1. 直播弹幕 WebSocket 指数退避重连：网络抖动断线后按 2s→4s→8s→16s→30s 自动重连实时弹幕流（受 sessionGen 防串房保护），不再永久降级为轮询；\n2. 自更新 APK 包体与包名校验：下载完成后校验安装包体积（≥512KB）与包名（com.poixtig.onda），防止镜像异常页触发系统错误安装；\n3. 首页 Tab 内存缓存上限收敛：将 tabCache LRU 上限由 24 收紧至 12，降低 32 位进程长时运行内存占用。",
-  "notes": "Onda v1.0.26（直播弹幕断线自动重连、更新包完整性校验与首页缓存瘦身）：\n1. 直播弹幕 WebSocket 指数退避重连：网络抖动断线后按 2s→4s→8s→16s→30s 自动重连实时弹幕流（受 sessionGen 防串房保护），不再永久降级为轮询；\n2. 自更新 APK 包体与包名校验：下载完成后校验安装包体积（≥512KB）与包名（com.poixtig.onda），防止镜像异常页触发系统错误安装；\n3. 首页 Tab 内存缓存上限收敛：将 tabCache LRU 上限由 24 收紧至 12，降低 32 位进程长时运行内存占用。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.27/Onda-v1.0.27-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.27（列表重复 Key 闪退根除与 Mali-G52 网格渲染减负）：\n1. 彻底消除 Compose 列表重复 Key 闪退：为首页视频流、播放器分 P 选集、合集与侧边选集列表统一补全索引复合 Key，并在首页瀑布流首屏与分页合并阶段对重复 bvid/房间号自动去重；\n2. Mali-G52 MC1 网格滑动减负：移除首页视频卡片的 .animateItem() 整屏弹簧重排动画，降低快速分页与移除卡片时的 GPU 掉帧。",
+  "notes": "Onda v1.0.27（列表重复 Key 闪退根除与 Mali-G52 网格渲染减负）：\n1. 彻底消除 Compose 列表重复 Key 闪退：为首页视频流、播放器分 P 选集、合集与侧边选集列表统一补全索引复合 Key，并在首页瀑布流首屏与分页合并阶段对重复 bvid/房间号自动去重；\n2. Mali-G52 MC1 网格滑动减负：移除首页视频卡片的 .animateItem() 整屏弹簧重排动画，降低快速分页与移除卡片时的 GPU 掉帧。"
 }
