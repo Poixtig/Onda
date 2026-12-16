@@ -172,11 +172,36 @@ internal fun handleOndaPlayerKeyEvent(
         if (ui.menuDrawerOpen) ui.menuTouchNonce++
     }
 
-    // Strict single-layer BACK handling on KeyDown + focus restore
+    // Strict single-layer BACK handling on KeyDown + focus restore (covers all 10 overlays)
     if (code == KeyEvent.KEYCODE_BACK && ev.type == KeyEventType.KeyDown) {
         when {
             ui.coinDialogOpen -> { ui.coinDialogOpen = false; return true }
             ui.favDialogOpen -> { ui.favDialogOpen = false; return true }
+            ui.steinChoiceOverlayOpen -> {
+                ui.steinChoiceOverlayOpen = false
+                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                return true
+            }
+            ui.pagePickerOpen -> {
+                ui.pagePickerOpen = false
+                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                return true
+            }
+            ui.collectionSheetOpen -> {
+                ui.collectionSheetOpen = false
+                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                return true
+            }
+            ui.chapterSheetOpen -> {
+                ui.chapterSheetOpen = false
+                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                return true
+            }
+            ui.aiSummaryOpen -> {
+                ui.aiSummaryOpen = false
+                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                return true
+            }
             ui.commentDrawerOpen -> return false // handled by OndaCommentDrawer itself
             ui.detailSheetOpen -> {
                 ui.detailSheetOpen = false
@@ -195,6 +220,15 @@ internal fun handleOndaPlayerKeyEvent(
                 return true
             }
         }
+    }
+
+    // Standard Media Play/Pause key (Bluetooth remote / HDMI-CEC)
+    if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) {
+        val playing = playerHost.togglePlayPause()
+        ui.currentPosMs = playerHost.exoPlayer.currentPosition.coerceAtLeast(0L)
+        ui.bufferedPosMs = playerHost.exoPlayer.bufferedPosition.coerceAtLeast(0L)
+        ui.pausedBarVisible = !playing
+        return true
     }
 
     // OK / ENTER: short press = pause/play (or restart on resume prompt); long press = triple-like charge
@@ -341,13 +375,23 @@ internal fun handleOndaPlayerKeyEvent(
         return true
     }
 
-    // MENU key -> toggle bottom-docked settings dock
-    if (code == KeyEvent.KEYCODE_MENU && ev.type == KeyEventType.KeyDown) {
+    // MENU key -> toggle bottom-docked settings dock (mutually exclusive with all other overlays)
+    if (code == KeyEvent.KEYCODE_MENU && ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) {
         ui.cancelPendingUdTap()
-        ui.menuDrawerOpen = !ui.menuDrawerOpen
-        if (ui.menuDrawerOpen) {
+        val opening = !ui.menuDrawerOpen
+        ui.menuDrawerOpen = opening
+        if (opening) {
             ui.pausedBarVisible = false
             ui.detailSheetOpen = false
+            ui.commentDrawerOpen = false
+            ui.pagePickerOpen = false
+            ui.collectionSheetOpen = false
+            ui.chapterSheetOpen = false
+            ui.aiSummaryOpen = false
+            ui.coinDialogOpen = false
+            ui.favDialogOpen = false
+        } else {
+            scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
         }
         return true
     }

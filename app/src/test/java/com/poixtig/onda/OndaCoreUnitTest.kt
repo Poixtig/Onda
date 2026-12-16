@@ -283,4 +283,39 @@ class OndaCoreUnitTest {
         assertFalse(merged.any { it.id == 1L })
         assertTrue(merged.zipWithNext().all { (a, b) -> a.progressMs <= b.progressMs })
     }
+
+    @Test
+    fun ondaDnsCachesFreshEntriesAndFallsBackToStaleOnTransientFailure() {
+        var nowMs = 1_000_000L
+        var calls = 0
+        var shouldFail = false
+        val fakeV4 = java.net.InetAddress.getByAddress("api.bilibili.com", byteArrayOf(110, 43, 34, 66))
+        val fakeDelegate = object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<java.net.InetAddress> {
+                calls++
+                if (shouldFail) throw java.net.UnknownHostException("router dns hiccup")
+                return listOf(fakeV4)
+            }
+        }
+        val dns = com.poixtig.onda.data.api.OndaDns(
+            modeProvider = { com.poixtig.onda.data.prefs.DnsMode.IPV4_FIRST },
+            delegate = fakeDelegate,
+            clockMs = { nowMs }
+        )
+
+        // First lookup hits delegate
+        assertEquals(listOf(fakeV4), dns.lookup("api.bilibili.com"))
+        assertEquals(1, calls)
+
+        // Within 5-min fresh TTL -> served from cache (0 delegate calls)
+        nowMs += 60_000L
+        assertEquals(listOf(fakeV4), dns.lookup("api.bilibili.com"))
+        assertEquals(1, calls)
+
+        // After 5-min TTL when router DNS fails -> serves stale cache within 30-min window
+        nowMs += com.poixtig.onda.data.api.OndaDns.FRESH_TTL_MS + 1_000L
+        shouldFail = true
+        assertEquals(listOf(fakeV4), dns.lookup("api.bilibili.com"))
+        assertEquals(2, calls)
+    }
 }

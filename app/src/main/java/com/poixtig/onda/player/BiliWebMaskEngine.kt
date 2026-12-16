@@ -227,7 +227,7 @@ class BiliWebMaskSession(
         }
         val frame = frames[best]
         if (lastPath != null && lastW == canvasW && lastH == canvasH &&
-            (frame.ptsMs == lastFramePts || kotlin.math.abs(frame.ptsMs - lastFramePts) < 60L)
+            (frame.ptsMs == lastFramePts || kotlin.math.abs(frame.ptsMs - lastFramePts) < 100L)
         ) {
             outVideoRect.set(lastVideoRect)
             return lastPath

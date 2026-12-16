@@ -479,7 +479,18 @@ class OndaDanmakuView(context: Context) : View(context) {
         val maskPath = if (antiBlockEnabled) maskSession?.getMaskForTime(virtualPosMs.toLong(), w, h, maskVideoRect) else null
 
         val saveCount = if (maskPath != null) {
-            canvas.saveLayer(0f, 0f, w, h, null)
+            var minY = h
+            var maxY = 0f
+            for (i in 0 until active.size) {
+                val a = active[i]
+                val dy = kotlin.math.round(topPadPx + a.track * lineH)
+                if (dy + a.heightPx > h - 8f) continue
+                if (dy < minY) minY = dy
+                if (dy + a.heightPx > maxY) maxY = dy + a.heightPx
+            }
+            if (maxY > minY) {
+                canvas.saveLayer(0f, (minY - 2f).coerceAtLeast(0f), w, (maxY + 2f).coerceAtMost(h), null)
+            } else -1
         } else -1
 
         for (i in 0 until active.size) {

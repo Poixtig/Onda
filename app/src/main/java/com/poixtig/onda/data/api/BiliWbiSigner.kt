@@ -16,6 +16,11 @@ object BiliWbiSigner {
 
     fun hasValidKey(): Boolean = mixinKey.length == 32 && (System.currentTimeMillis() - updatedAtMs) < 6L * 3600_000L
 
+    fun invalidate() {
+        mixinKey = ""
+        updatedAtMs = 0L
+    }
+
     fun updateKeys(imgUrl: String, subUrl: String) {
         val imgKey = imgUrl.substringAfterLast("/").substringBefore(".")
         val subKey = subUrl.substringAfterLast("/").substringBefore(".")
