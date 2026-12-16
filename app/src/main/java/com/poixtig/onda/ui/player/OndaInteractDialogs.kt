@@ -14,7 +14,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
@@ -50,9 +53,13 @@ fun OndaCoinDialog(
         runCatching { firstFocus.requestFocus() }
     }
 
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+    ) {
     Box(
         Modifier.fillMaxSize()
-            .background(Color(0x88000000))
+            .background(Color(0xB805060A))
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
                     onDismiss(); true
@@ -68,11 +75,11 @@ fun OndaCoinDialog(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("给 UP 主投上硬币", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("给 UP 主投上硬币", color = Color(0xFFE4E7ED), fontSize = 18.sp, fontWeight = FontWeight.Bold)
             if (currentCoins > 0) {
                 Text("当前已投 $currentCoins 枚硬币（最多 2 枚）", color = p.pink, fontSize = 12.sp)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth().focusProperties { up = FocusRequester.Cancel }, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 CoinChoiceCard(
                     title = "投 1 枚硬币",
                     subtitle = "表达支持",
@@ -84,7 +91,7 @@ fun OndaCoinDialog(
                     modifier = Modifier.weight(1f)
                 ) { onConfirm(2, alsoLike) }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().focusProperties { down = FocusRequester.Cancel }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 OndaFocusPill(
                     label = if (alsoLike) "☑ 同时点赞" else "☐ 同时点赞",
                     active = alsoLike
@@ -92,6 +99,7 @@ fun OndaCoinDialog(
                 OndaFocusPill("取消") { onDismiss() }
             }
         }
+    }
     }
 }
 
@@ -115,7 +123,7 @@ private fun CoinChoiceCard(title: String, subtitle: String, modifier: Modifier =
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(title, color = if (focused) Color.White else Color(0xEEFFFFFF), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = if (focused) Color(0xFFE4E7ED) else Color(0xEEFFFFFF), fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text(subtitle, color = if (focused) p.pink else Color(0x99FFFFFF), fontSize = 12.sp)
     }
 }
@@ -156,9 +164,13 @@ fun OndaFavPickerDialog(
         else runCatching { cancelFocus.requestFocus() }
     }
 
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+    ) {
     Box(
         Modifier.fillMaxSize()
-            .background(Color(0x88000000))
+            .background(Color(0xB805060A))
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
                     onDismiss(); true
@@ -174,7 +186,7 @@ fun OndaFavPickerDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("选择收藏夹", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("选择收藏夹", color = Color(0xFFE4E7ED), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text("按确认键勾选 / 取消", color = Color(0x99FFFFFF), fontSize = 12.sp)
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x22FFFFFF)))
@@ -194,7 +206,7 @@ fun OndaFavPickerDialog(
                         Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 240.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        itemsIndexed(folders, key = { _, f -> f.id }) { idx, f ->
+                        itemsIndexed(folders, key = { idx, f -> "fav_${f.id}_$idx" }) { idx, f ->
                             val checked = f.id in selected
                             var focused by remember { mutableStateOf(false) }
                             Row(
@@ -216,7 +228,7 @@ fun OndaFavPickerDialog(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
                                     Text(if (checked) "☑" else "☐", color = if (checked) p.pink else Color(0x99FFFFFF), fontSize = 16.sp)
-                                    Text(f.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(f.title, color = Color(0xFFE4E7ED), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Text("${f.mediaCount} 个内容", color = Color(0x99FFFFFF), fontSize = 12.sp)
                             }
@@ -225,7 +237,7 @@ fun OndaFavPickerDialog(
                 }
             }
 
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().focusProperties { down = FocusRequester.Cancel }, horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 OndaFocusPill("取消", modifier = Modifier.focusRequester(cancelFocus)) { onDismiss() }
                 Spacer(Modifier.width(10.dp))
                 if (folders.isNotEmpty()) {
@@ -258,5 +270,6 @@ fun OndaFavPickerDialog(
                 }
             }
         }
+    }
     }
 }

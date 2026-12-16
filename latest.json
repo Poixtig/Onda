@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.28",
-  "versionCode": 94,
+  "versionName": "1.0.29",
+  "versionCode": 95,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.28/Onda-v1.0.28-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.28（扫码登录焦点隔离、设置页防光晕柔白与首帧耗时统计）：\n1. 扫码登录弹窗独立焦点隔离：将 OndaQrLoginDialog 升级为独立 Dialog 容器并锁定按钮行上下焦点边界，彻底杜绝按方向键焦点漏到底层首页；\n2. 设置页 Mini LED 防光晕柔白：将设置页标题与选中项文字由刺眼纯白（#FFFFFF）替换为柔亮灰（#E4E7ED），消除夜间暗光环境分区背光光晕；\n3. 诊断报告 QoE 增强：computeQoeSummary 新增首帧平均起播耗时（avgTtff）统计，便于快速定位弱网或解码瓶颈。",
-  "notes": "Onda v1.0.28（扫码登录焦点隔离、设置页防光晕柔白与首帧耗时统计）：\n1. 扫码登录弹窗独立焦点隔离：将 OndaQrLoginDialog 升级为独立 Dialog 容器并锁定按钮行上下焦点边界，彻底杜绝按方向键焦点漏到底层首页；\n2. 设置页 Mini LED 防光晕柔白：将设置页标题与选中项文字由刺眼纯白（#FFFFFF）替换为柔亮灰（#E4E7ED），消除夜间暗光环境分区背光光晕；\n3. 诊断报告 QoE 增强：computeQoeSummary 新增首帧平均起播耗时（avgTtff）统计，便于快速定位弱网或解码瓶颈。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.29/Onda-v1.0.29-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.29（投币/收藏弹窗独立焦点隔离、Mini LED 防光晕与收藏夹复合 Key）：\n1. 播放器互动弹窗焦点隔离：将投币（OndaCoinDialog）与收藏夹选择（OndaFavPickerDialog）升级为独立 Dialog 容器并锁定上下焦点边界，防止按方向键焦点漏入底层播放控制栏；\n2. Mini LED 防光晕柔白：将投币/收藏弹窗文本由纯白（#FFFFFF）调整为柔亮灰（#E4E7ED），加深遮罩降低夜间暗光眩光；\n3. 收藏夹列表稳定性：为收藏夹 LazyColumn 补全索引复合 Key，消除重复 ID 崩溃风险。",
+  "notes": "Onda v1.0.29（投币/收藏弹窗独立焦点隔离、Mini LED 防光晕与收藏夹复合 Key）：\n1. 播放器互动弹窗焦点隔离：将投币（OndaCoinDialog）与收藏夹选择（OndaFavPickerDialog）升级为独立 Dialog 容器并锁定上下焦点边界，防止按方向键焦点漏入底层播放控制栏；\n2. Mini LED 防光晕柔白：将投币/收藏弹窗文本由纯白（#FFFFFF）调整为柔亮灰（#E4E7ED），加深遮罩降低夜间暗光眩光；\n3. 收藏夹列表稳定性：为收藏夹 LazyColumn 补全索引复合 Key，消除重复 ID 崩溃风险。"
 }
