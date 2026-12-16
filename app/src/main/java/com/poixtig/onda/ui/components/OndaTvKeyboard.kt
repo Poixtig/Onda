@@ -387,7 +387,7 @@ internal fun OndaTvKeyboardPanel(
 @Composable
 private fun OndaWheelBubble(letter: String) {
     Box(
-        Modifier.size(46.dp).shadow(6.dp, RoundedCornerShape(12.dp)).background(Color(0xFFEBEFF5), RoundedCornerShape(12.dp)),
+        Modifier.size(46.dp).background(Color(0xFFEBEFF5), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
         Text(letter, color = Color(0xFF0E1015), fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -413,7 +413,7 @@ private fun OndaTvOsKeyCap(
     Box(
         modifier = modifier.height(height)
             .graphicsLayer(scaleX = scale, scaleY = scale)
-            .shadow(if (focused) 10.dp else 0.dp, RoundedCornerShape(10.dp))
+            .shadow(if (focused && !isDark) 4.dp else 0.dp, RoundedCornerShape(10.dp))
             .background(if (focused) (if (isDark) Color(0xFFEBEBF0) else Color(0xFF0095D4)) else if (isDark) Color(0x16FFFFFF) else Color(0x14000000), RoundedCornerShape(10.dp))
             .onFocusChanged { focused = it.isFocused }.focusable()
             .onPreviewKeyEvent { ev ->
@@ -454,7 +454,7 @@ private fun OndaCandidateChip(word: String, isDark: Boolean, onClick: () -> Unit
     Box(
         Modifier
             .graphicsLayer(scaleX = scale, scaleY = scale)
-            .shadow(if (focused) 8.dp else 0.dp, RoundedCornerShape(999.dp))
+            .shadow(if (focused && !isDark) 4.dp else 0.dp, RoundedCornerShape(999.dp))
             .background(if (focused) (if (isDark) Color(0xFFEBEBF0) else Color(0xFF0095D4)) else if (isDark) Color(0x24FFFFFF) else Color(0x18000000), RoundedCornerShape(999.dp))
             .onFocusChanged { focused = it.isFocused }.focusable()
             .onPreviewKeyEvent { ev ->

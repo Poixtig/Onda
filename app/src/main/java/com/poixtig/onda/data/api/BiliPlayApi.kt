@@ -140,18 +140,31 @@ suspend fun BiliApiClient.fetchPlayBundle(
                 }.getOrDefault(0L)
             }
             val playDef = async(Dispatchers.IO) {
-                val q = BiliWbiSigner.signQuery(mapOf(
-                    "bvid" to bvid,
-                    "cid" to cid.toString(),
-                    "qn" to pref.qn.toString(),
-                    "fnval" to "4048",
-                    "fourk" to "1"
-                ))
-                val url = "https://api.bilibili.com/x/player/wbi/playurl?$q"
-                httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
-                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                    JSONObject(resp.body?.string().orEmpty()).optJSONObject("data") ?: error("无法获取播放地址")
+                suspend fun callPlayUrl(): Pair<Int, JSONObject> {
+                    val q = BiliWbiSigner.signQuery(mapOf(
+                        "bvid" to bvid,
+                        "cid" to cid.toString(),
+                        "qn" to pref.qn.toString(),
+                        "fnval" to "4048",
+                        "fourk" to "1"
+                    ))
+                    val url = "https://api.bilibili.com/x/player/wbi/playurl?$q"
+                    return httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        val root = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+                        resp.code to root
+                    }
                 }
+                var (httpCode, root) = callPlayUrl()
+                var apiCode = root.optInt("code", 0)
+                if (BiliApiClient.isWbiRiskControl(httpCode, apiCode) && refreshWbiOnRiskControl(httpCode, apiCode)) {
+                    val retry = callPlayUrl()
+                    httpCode = retry.first
+                    root = retry.second
+                    apiCode = root.optInt("code", 0)
+                }
+                if (httpCode !in 200..299) error("HTTP $httpCode")
+                root.optJSONObject("data") ?: error("无法获取播放地址 ($apiCode)")
             }
             val dObj = playDef.await()
             val rMs = resumeDef.await()

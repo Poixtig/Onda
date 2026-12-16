@@ -318,4 +318,20 @@ class OndaCoreUnitTest {
         assertEquals(listOf(fakeV4), dns.lookup("api.bilibili.com"))
         assertEquals(2, calls)
     }
+
+    @Test
+    fun wbiRiskControlDetects412AndNegativeCodes() {
+        assertTrue(com.poixtig.onda.data.api.BiliApiClient.isWbiRiskControl(httpCode = 412))
+        assertTrue(com.poixtig.onda.data.api.BiliApiClient.isWbiRiskControl(apiCode = -352))
+        assertTrue(com.poixtig.onda.data.api.BiliApiClient.isWbiRiskControl(apiCode = -403))
+        assertTrue(com.poixtig.onda.data.api.BiliApiClient.isWbiRiskControl(apiCode = -412))
+        assertFalse(com.poixtig.onda.data.api.BiliApiClient.isWbiRiskControl(httpCode = 200, apiCode = 0))
+    }
+
+    @Test
+    fun cdnHealthTrackerDistinguishesDecodeCapabilityErrorsFromNetworkErrors() {
+        assertTrue(com.poixtig.onda.player.OndaCdnHealthTracker.isDecodeError("ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES | Dolby Vision"))
+        assertTrue(com.poixtig.onda.player.OndaCdnHealthTracker.isDecodeError("ERROR_CODE_DECODER_INIT_FAILED | MediaCodecVideoRenderer"))
+        assertFalse(com.poixtig.onda.player.OndaCdnHealthTracker.isDecodeError("ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT | SocketTimeoutException"))
+    }
 }

@@ -268,7 +268,7 @@ fun OndaUpSpaceScreen(
         // Mobile-inspired rich UP Space Profile Header
         Row(
             Modifier.fillMaxWidth()
-                .shadow(6.dp, RoundedCornerShape(20.dp))
+                .shadow(if (p.isDark) 0.dp else 4.dp, RoundedCornerShape(20.dp))
                 .background(p.surface, RoundedCornerShape(20.dp))
                 .border(1.dp, p.border, RoundedCornerShape(20.dp))
                 .padding(12.dp),

@@ -23,11 +23,23 @@ private const val PARTITION_RANK_TTL_MS = 5L * 60L * 1000L
 suspend fun BiliApiClient.fetchRecommend(freshIdx: Int = 1): Result<List<BiliVideoCard>> = withContext(Dispatchers.IO) {
     ensureBootstrap()
     runCatching {
-        val q = BiliWbiSigner.signQuery(mapOf("ps" to "16", "fresh_type" to "4", "fresh_idx" to freshIdx.toString(), "version" to "1"))
-        val url = "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?$q"
-        httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            val items = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("item") ?: return@use emptyList()
+        suspend fun callRecommend(): Pair<Int, JSONObject> {
+            val q = BiliWbiSigner.signQuery(mapOf("ps" to "16", "fresh_type" to "4", "fresh_idx" to freshIdx.toString(), "version" to "1"))
+            val url = "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?$q"
+            return httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
+                val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull() ?: JSONObject()
+                resp.code to root
+            }
+        }
+        var (httpCode, root) = callRecommend()
+        if (BiliApiClient.isWbiRiskControl(httpCode, root.optInt("code", 0)) && refreshWbiOnRiskControl(httpCode, root.optInt("code", 0))) {
+            val retry = callRecommend()
+            httpCode = retry.first
+            root = retry.second
+        }
+        if (httpCode !in 200..299) error("HTTP $httpCode")
+        run {
+            val items = root.optJSONObject("data")?.optJSONArray("item") ?: return@run emptyList()
             val out = ArrayList<BiliVideoCard>(items.length())
             for (i in 0 until items.length()) {
                 val o = items.optJSONObject(i) ?: continue

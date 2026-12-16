@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.23",
-  "versionCode": 89,
+  "versionName": "1.0.24",
+  "versionCode": 90,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.23/Onda-v1.0.23-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.23（防挡弹幕 4K GPU 减负、播放器全浮层按键互斥、DNS 容灾与 Android 14 安装引导）：\n1. 防挡弹幕（WebMask）性能专项优化：将 SVG 蒙版解析节流至 10fps，并将 onDraw 中的离屏 saveLayer 裁剪至实际弹幕垂直包围盒（替代全屏 4K 离屏合成），在 Mali-G52 MC1 上降低 50%~85% 蒙版 GPU 填充开销；\n2. 播放器全浮层返回与菜单互斥修复：补齐分P选集、合集、章节、AI总结与互动选支的返回键单层关闭与焦点归位；按 MENU 键呼出设置抽屉时自动关闭其他冲突浮层杜绝焦点死锁，并新增蓝牙遥控器/HDMI-CEC 播放暂停键支持；\n3. 网络与风控容灾：OndaDns 新增 5 分钟 TTL 缓存与 30 分钟断网/路由器抖动陈旧兜底，BiliWbiSigner 新增 invalidate() 刷新能力；\n4. Android 14 / 澎湃 OS 3 安装兼容：自更新安装前自动检测「允许安装未知来源应用」权限，未授权时直接引导至系统授权页，避免静默拦截。",
-  "notes": "Onda v1.0.23（防挡弹幕 4K GPU 减负、播放器全浮层按键互斥、DNS 容灾与 Android 14 安装引导）：\n1. 防挡弹幕（WebMask）性能专项优化：将 SVG 蒙版解析节流至 10fps，并将 onDraw 中的离屏 saveLayer 裁剪至实际弹幕垂直包围盒（替代全屏 4K 离屏合成），在 Mali-G52 MC1 上降低 50%~85% 蒙版 GPU 填充开销；\n2. 播放器全浮层返回与菜单互斥修复：补齐分P选集、合集、章节、AI总结与互动选支的返回键单层关闭与焦点归位；按 MENU 键呼出设置抽屉时自动关闭其他冲突浮层杜绝焦点死锁，并新增蓝牙遥控器/HDMI-CEC 播放暂停键支持；\n3. 网络与风控容灾：OndaDns 新增 5 分钟 TTL 缓存与 30 分钟断网/路由器抖动陈旧兜底，BiliWbiSigner 新增 invalidate() 刷新能力；\n4. Android 14 / 澎湃 OS 3 安装兼容：自更新安装前自动检测「允许安装未知来源应用」权限，未授权时直接引导至系统授权页，避免静默拦截。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.24/Onda-v1.0.24-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.24（WBI 风控密钥自愈、MT9653 Seek 提速、解码错误直降与暗黑阴影减负）：\n1. WBI 风控与密钥过期自愈：在播放地址、首页推荐与评论接口接入 HTTP 412 / API -352 / -403 / -412 识别，触发 15 秒冷却保护的密钥自动作废重拉与透明单次重试，消除长时挂机跨日签名失效；\n2. 4K Seek 与杜比视界容灾提速：播放器默认启用 SeekParameters.CLOSEST_SYNC 关键帧对齐，消除 MT9653 方向键快进解码整段 GOP 的卡顿；扩展解码异常识别（EXCEEDS_CAPABILITIES / DOLBY），遇硬件能力不匹配时直接降级编码或清晰度，不再空耗 CDN 重试；\n3. Mali-G52 MC1 暗黑模式残留阴影清理：移除系统更新弹窗、局域网日志弹窗、TV 键盘按键/候选词及 UP 主空间头卡在暗黑模式下的实时 shadow 离屏开销。",
+  "notes": "Onda v1.0.24（WBI 风控密钥自愈、MT9653 Seek 提速、解码错误直降与暗黑阴影减负）：\n1. WBI 风控与密钥过期自愈：在播放地址、首页推荐与评论接口接入 HTTP 412 / API -352 / -403 / -412 识别，触发 15 秒冷却保护的密钥自动作废重拉与透明单次重试，消除长时挂机跨日签名失效；\n2. 4K Seek 与杜比视界容灾提速：播放器默认启用 SeekParameters.CLOSEST_SYNC 关键帧对齐，消除 MT9653 方向键快进解码整段 GOP 的卡顿；扩展解码异常识别（EXCEEDS_CAPABILITIES / DOLBY），遇硬件能力不匹配时直接降级编码或清晰度，不再空耗 CDN 重试；\n3. Mali-G52 MC1 暗黑模式残留阴影清理：移除系统更新弹窗、局域网日志弹窗、TV 键盘按键/候选词及 UP 主空间头卡在暗黑模式下的实时 shadow 离屏开销。"
 }

@@ -156,7 +156,9 @@ object OndaCdnHealthTracker {
 
     fun isDecodeError(detail: String): Boolean {
         val u = detail.uppercase()
-        return u.contains("DECOD") || u.contains("MEDIACODEC") || u.contains("AUDIO_TRACK") || u.contains("PARSING_CONTAINER")
+        return u.contains("DECOD") || u.contains("MEDIACODEC") || u.contains("AUDIO_TRACK") ||
+            u.contains("PARSING_CONTAINER") || u.contains("EXCEEDS_CAPABILITIES") ||
+            u.contains("DOLBY") || u.contains("NO_EXCEEDS") || u.contains("RENDERER")
     }
 
     fun reset() { entries.clear(); latencyEwmaMs.clear() }
@@ -273,6 +275,7 @@ class OndaPlayerHost(
     @Volatile private var playStartElapsedMs: Long = 0L
 
     init {
+        runCatching { exoPlayer.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC) }
         exoPlayer.addListener(object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 val w = videoSize.width

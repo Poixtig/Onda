@@ -14,6 +14,8 @@ class BiliApiClient(
     internal val prefs: OndaPreferences
 ) {
     companion object {
+        fun isWbiRiskControl(httpCode: Int = 0, apiCode: Int = 0): Boolean =
+            httpCode == 412 || apiCode == -352 || apiCode == -403 || apiCode == -412
         const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
         const val REFERER = "https://www.bilibili.com/"
 
@@ -63,20 +65,36 @@ class BiliApiClient(
             }
         }
         if (!BiliWbiSigner.hasValidKey()) {
-            runCatching {
-                val req = baseReq("https://api.bilibili.com/x/web-interface/nav").get().build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
-                    val wbi = data?.optJSONObject("wbi_img")
-                    if (wbi != null) {
-                        BiliWbiSigner.updateKeys(wbi.optString("img_url"), wbi.optString("sub_url"))
-                        OndaDiagnostics.log("BiliApi", "WBI keys refreshed")
-                    }
-                    val uname = data?.optString("uname").orEmpty()
-                    if (uname.isNotBlank()) prefs.update { it.copy(nickname = uname) }
-                }
-            }
+            fetchNavWbiKeys()
         }
+    }
+
+    @Volatile private var lastWbiRiskRefreshMs: Long = 0L
+
+    private fun fetchNavWbiKeys(): Boolean = runCatching {
+        val req = baseReq("https://api.bilibili.com/x/web-interface/nav").get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
+            val wbi = data?.optJSONObject("wbi_img")
+            if (wbi != null) {
+                BiliWbiSigner.updateKeys(wbi.optString("img_url"), wbi.optString("sub_url"))
+                OndaDiagnostics.log("BiliApi", "WBI keys refreshed")
+            }
+            val uname = data?.optString("uname").orEmpty()
+            if (uname.isNotBlank()) prefs.update { it.copy(nickname = uname) }
+            BiliWbiSigner.hasValidKey()
+        }
+    }.getOrDefault(false)
+
+    suspend fun refreshWbiOnRiskControl(httpCode: Int = 0, apiCode: Int = 0): Boolean = withContext(Dispatchers.IO) {
+        if (!isWbiRiskControl(httpCode, apiCode)) return@withContext false
+        val now = System.currentTimeMillis()
+        if (now - lastWbiRiskRefreshMs < 15_000L && BiliWbiSigner.hasValidKey()) return@withContext true
+        lastWbiRiskRefreshMs = now
+        BiliWbiSigner.invalidate()
+        val ok = fetchNavWbiKeys()
+        OndaDiagnostics.log("BiliApi", "WBI risk-control recovery http=$httpCode api=$apiCode ok=$ok")
+        ok
     }
 
     internal fun avToBv(aid: Long): String {

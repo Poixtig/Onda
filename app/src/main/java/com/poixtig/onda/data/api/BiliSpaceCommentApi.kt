@@ -156,6 +156,9 @@ suspend fun BiliApiClient.fetchVideoCommentsCursor(
         httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
             if (!resp.isSuccessful) {
                 OndaDiagnostics.log("Comment", "wbi/main HTTP ${resp.code} aid=$aid")
+                if (BiliApiClient.isWbiRiskControl(httpCode = resp.code)) {
+                    refreshWbiOnRiskControl(httpCode = resp.code)
+                }
                 if (offset.isEmpty()) return@runCatching fetchVideoCommentsLegacy(aid, 1, mode)
                 error("评论接口 HTTP ${resp.code}")
             }
@@ -164,6 +167,9 @@ suspend fun BiliApiClient.fetchVideoCommentsCursor(
             if (code != 0) {
                 val msg = root.optString("message").ifBlank { "code=$code" }
                 OndaDiagnostics.log("Comment", "wbi/main err aid=$aid code=$code msg=$msg")
+                if (BiliApiClient.isWbiRiskControl(apiCode = code)) {
+                    refreshWbiOnRiskControl(apiCode = code)
+                }
                 if (code == 12002 || code == 12061) {
                     return@runCatching BiliCommentPage(emptyList(), 0, "", isEnd = true)
                 }

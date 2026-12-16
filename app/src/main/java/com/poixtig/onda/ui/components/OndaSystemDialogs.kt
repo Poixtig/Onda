@@ -88,7 +88,7 @@ fun OndaUpdateDialog(
         ) {
             Column(
                 Modifier.width(540.dp)
-                    .shadow(28.dp, RoundedCornerShape(24.dp))
+                    .shadow(if (p.isDark) 0.dp else 16.dp, RoundedCornerShape(24.dp))
                     .background(p.surface, RoundedCornerShape(24.dp))
                     .border(1.dp, p.border, RoundedCornerShape(24.dp))
                     .padding(26.dp),
@@ -379,7 +379,7 @@ private fun OndaLogExportModal(
     ) {
         Column(
             Modifier.width(480.dp)
-                .shadow(28.dp, RoundedCornerShape(24.dp))
+                .shadow(if (p.isDark) 0.dp else 16.dp, RoundedCornerShape(24.dp))
                 .background(p.surface, RoundedCornerShape(24.dp))
                 .border(1.dp, p.border, RoundedCornerShape(24.dp))
                 .padding(26.dp),
