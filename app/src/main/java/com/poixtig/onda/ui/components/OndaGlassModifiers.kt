@@ -150,64 +150,18 @@ suspend fun LazyGridState.smoothScrollToTop() {
 }
 
 
-private const val ONDA_AGSL_LENS_SHADER = """
-    uniform shader content;
-    uniform float2 resolution;
-    uniform float strength;
-    half4 main(float2 fragCoord) {
-        float2 uv = fragCoord / max(resolution, float2(1.0, 1.0));
-        float2 centered = uv - float2(0.5, 0.5);
-        float dist = length(centered);
-        float warp = 1.0 - strength * smoothstep(0.28, 0.72, dist);
-        float2 refracted = (centered * warp + float2(0.5, 0.5)) * resolution;
-        half4 col = content.eval(clamp(refracted, float2(0.0), resolution - float2(1.0)));
-        return col;
-    }
-"""
-
 @Composable
 fun Modifier.ondaLiquidGlassBackdrop(active: Boolean): Modifier {
-    if (com.poixtig.onda.ui.theme.LocalOndaGlassMode.current == com.poixtig.onda.data.prefs.LiquidGlassMode.SOLID) return this
-    val blurRadius by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (active) 18f else 0f,
-        animationSpec = androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        label = "lg_blur"
+    val dimAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (active) 0.42f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = "lg_dim"
     )
-    val lensStrength by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (active) 0.035f else 0f,
-        animationSpec = androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        label = "lg_lens"
-    )
-    val cachedShader = androidx.compose.runtime.remember {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            runCatching { android.graphics.RuntimeShader(ONDA_AGSL_LENS_SHADER) }.getOrNull()
-        } else null
-    }
-    if (!blurRadius.isFinite() || blurRadius < 1.5f) return this
-    val safeR = blurRadius.coerceIn(1.5f, 20f)
-    return this.graphicsLayer {
-        renderEffect = runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                val blur = android.graphics.RenderEffect.createBlurEffect(
-                    safeR, safeR, android.graphics.Shader.TileMode.CLAMP
-                )
-                val sh = cachedShader
-                if (sh != null && size.width > 1f && size.height > 1f && lensStrength > 0.002f) {
-                    sh.setFloatUniform("resolution", size.width, size.height)
-                    sh.setFloatUniform("strength", lensStrength.coerceIn(0f, 0.05f))
-                    android.graphics.RenderEffect.createChainEffect(
-                        android.graphics.RenderEffect.createRuntimeShaderEffect(sh, "content"),
-                        blur
-                    ).asComposeRenderEffect()
-                } else {
-                    blur.asComposeRenderEffect()
-                }
-            } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                android.graphics.RenderEffect.createBlurEffect(
-                    safeR, safeR, android.graphics.Shader.TileMode.CLAMP
-                ).asComposeRenderEffect()
-            } else null
-        }.getOrNull()
+    if (dimAlpha <= 0.01f) return this
+    return this.drawWithCache {
+        onDrawWithContent {
+            drawContent()
+            drawRect(Color(0xFF0D1017).copy(alpha = dimAlpha))
+        }
     }
 }
-

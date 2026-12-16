@@ -17,7 +17,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -84,7 +87,7 @@ fun OndaFocusPill(
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .shadow(if (focused) 12.dp else 0.dp, RoundedCornerShape(999.dp))
+            .shadow(if (focused && !p.isDark) 8.dp else 0.dp, RoundedCornerShape(999.dp))
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .onPreviewKeyEvent { ev ->
@@ -96,7 +99,7 @@ fun OndaFocusPill(
             .border(
                 width = if (focused) 1.5.dp else 1.dp,
                 color = when {
-                    focused -> if (p.isDark) Color.White else p.pink
+                    focused -> if (p.isDark) Color(0xCCDAE0EA) else p.pink
                     active -> p.pink.copy(alpha = 0.35f)
                     else -> p.border
                 },
@@ -133,31 +136,64 @@ fun OndaExitConfirmDialog(
 ) {
     val p = LocalOndaPalette.current
     val noFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(50); runCatching { noFocus.requestFocus() } }
+    val yesFocus = remember { FocusRequester() }
 
-    Box(
-        Modifier.fillMaxSize().background(Color(0xB805060A))
-            .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) { onDismiss(); true } else false
-            },
-        contentAlignment = Alignment.Center
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        Column(
-            Modifier.width(400.dp)
-                .shadow(28.dp, RoundedCornerShape(24.dp))
-                .background(p.surface, RoundedCornerShape(24.dp))
-                .border(1.dp, p.border, RoundedCornerShape(24.dp))
-                .padding(26.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        var dialogFocused by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            repeat(16) {
+                delay(30)
+                if (dialogFocused) return@LaunchedEffect
+                runCatching { noFocus.requestFocus() }
+            }
+        }
+        Box(
+            Modifier.fillMaxSize().background(Color(0xC20A0C12))
+                .onFocusChanged { dialogFocused = it.hasFocus }
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) { onDismiss(); true } else false
+                },
+            contentAlignment = Alignment.Center
         ) {
-            OndaLittleTvLogo(size = 42.dp, tint = p.accent)
-            Text("确认退出 Onda 吗？", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("按「取消」返回继续观看，或确认退出应用", color = p.textSecondary, fontSize = 13.sp)
-            Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                OndaFocusPill("取消", active = false, modifier = Modifier.weight(1f).focusRequester(noFocus), onClick = onDismiss)
-                OndaFocusPill("确认退出", active = true, modifier = Modifier.weight(1f), onClick = onConfirmExit)
+            Column(
+                Modifier.width(420.dp)
+                    .background(p.surface, RoundedCornerShape(24.dp))
+                    .border(1.2.dp, p.border, RoundedCornerShape(24.dp))
+                    .padding(26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                OndaLittleTvLogo(size = 42.dp, tint = p.accent)
+                Text("确认退出 Onda 吗？", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("按「取消」返回继续观看，或确认退出应用", color = p.textSecondary, fontSize = 13.sp)
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    OndaFocusPill(
+                        "取消",
+                        active = false,
+                        modifier = Modifier.weight(1f).focusRequester(noFocus).focusProperties {
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = yesFocus
+                        },
+                        onClick = onDismiss
+                    )
+                    OndaFocusPill(
+                        "确认退出",
+                        active = true,
+                        modifier = Modifier.weight(1f).focusRequester(yesFocus).focusProperties {
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                            left = noFocus
+                            right = FocusRequester.Cancel
+                        },
+                        onClick = onConfirmExit
+                    )
+                }
             }
         }
     }

@@ -15,7 +15,15 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -31,6 +39,18 @@ data class OndaUpdateInfo(
     val winnerPrefix: String = "",
     val isBeta: Boolean = false
 )
+
+private suspend fun Call.awaitCancellable(): Response = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { runCatching { cancel() } }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            if (cont.isActive) cont.resumeWithException(e)
+        }
+        override fun onResponse(call: Call, response: Response) {
+            if (cont.isActive) cont.resume(response) else response.close()
+        }
+    })
+}
 
 object OndaUpdater {
     private const val RAW_BASE = "https://raw.githubusercontent.com/Poixtig/Onda/main/"
@@ -71,14 +91,16 @@ object OndaUpdater {
 
         val wonOnce = java.util.concurrent.atomic.AtomicBoolean(false)
         val ch = Channel<Result<OndaUpdateInfo>>(candidates.size)
-        for ((label, url, prefix) in candidates) {
+        for ((idx, cand) in candidates.withIndex()) {
+            val (label, url, prefix) = cand
             launch(Dispatchers.IO) {
+                if (idx >= 4) delay(1_200L)
                 val res = runCatching {
                     val req = Request.Builder().url(url).get()
                         .header("User-Agent", "Onda/${BuildConfig.VERSION_NAME}")
                         .header("Cache-Control", "no-cache")
                         .build()
-                    quick.newCall(req).execute().use { resp ->
+                    quick.newCall(req).awaitCancellable().use { resp ->
                         if (!resp.isSuccessful) error("HTTP ${resp.code}")
                         val bodyText = resp.body?.string().orEmpty().trim()
                         if (!bodyText.startsWith("{")) error("non-JSON response")
@@ -159,8 +181,10 @@ object OndaUpdater {
             .callTimeout(5, TimeUnit.SECONDS)
             .build()
         val ch = Channel<String?>(MIRROR_PREFIXES.size)
-        for ((label, prefix) in MIRROR_PREFIXES) {
+        for ((idx, item) in MIRROR_PREFIXES.withIndex()) {
+            val (label, prefix) = item
             launch(Dispatchers.IO) {
+                if (idx >= 4) delay(900L)
                 val url = if (prefix.isEmpty()) canonicalApkUrl else "$prefix$canonicalApkUrl"
                 val ok = runCatching {
                     val req = Request.Builder().url(url).get()
@@ -168,7 +192,7 @@ object OndaUpdater {
                         .header("User-Agent", "Onda/${BuildConfig.VERSION_NAME}")
                         .header("Cache-Control", "no-cache")
                         .build()
-                    probeClient.newCall(req).execute().use { resp ->
+                    probeClient.newCall(req).awaitCancellable().use { resp ->
                         if (resp.code != 200 && resp.code != 206) return@use false
                         val ct = resp.header("Content-Type").orEmpty()
                         if (ct.contains("text/html", true) || ct.contains("text/plain", true)) return@use false

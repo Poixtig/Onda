@@ -268,4 +268,19 @@ class OndaCoreUnitTest {
         assertEquals(0L, com.poixtig.onda.data.api.resolveCloudResumeMs(30107015L, 0L, 30107015L))
         assertEquals(0L, com.poixtig.onda.data.api.resolveCloudResumeMs(30107015L, -1L, 30107015L))
     }
+
+    @Test
+    fun danmakuTimelineMergePrunesExpiredAndCapsMemory() {
+        val old = listOf(
+            com.poixtig.onda.player.BiliDanmakuElem(1L, 10_000L, 1, 0xFFFFFF, "expired", 5),
+            com.poixtig.onda.player.BiliDanmakuElem(2L, 180_000L, 1, 0xFFFFFF, "keep", 5)
+        )
+        val fresh = (3L..50L).map { id ->
+            com.poixtig.onda.player.BiliDanmakuElem(id, 180_000L + id * 100L, 1, 0xFFFFFF, "dm$id", 5)
+        }
+        val merged = com.poixtig.onda.player.BiliDanmakuRepo.mergeAndPruneTimeline(old, fresh, nowMs = 200_000L, maxItems = 20)
+        assertEquals(20, merged.size)
+        assertFalse(merged.any { it.id == 1L })
+        assertTrue(merged.zipWithNext().all { (a, b) -> a.progressMs <= b.progressMs })
+    }
 }

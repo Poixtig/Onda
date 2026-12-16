@@ -340,10 +340,27 @@ fun OndaPlayerScreen(
     LaunchedEffect(isBackgrounded) {
         if (isBackgrounded) {
             wasPlayingBeforeBg = playerHost.exoPlayer.playWhenReady
+            val pos = runCatching { playerHost.exoPlayer.currentPosition }.getOrDefault(0L)
+            if (pos > 0L) savedResumePosMs = pos
             playerHost.pauseForBackground()
+            delay(2_500L)
+            if (isBackgrounded) {
+                runCatching { playerHost.exoPlayer.stop() }
+                runCatching { playerHost.exoPlayer.clearVideoSurface() }
+            }
         } else {
             playerHost.resumeForeground()
-            if (wasPlayingBeforeBg) playerHost.exoPlayer.playWhenReady = true
+            val curOpt = ui.curStream
+            val needsRecover = playerHost.exoPlayer.playbackState == Player.STATE_IDLE || playerHost.exoPlayer.playerError != null
+            if (needsRecover && curOpt != null && !curOpt.isLocked) {
+                if (ui.curCard?.isLive == true) {
+                    playerHost.playLiveStream(curOpt, ui.activeBackupIdx)
+                } else {
+                    playerHost.playStream(curOpt, savedResumePosMs, settings.playbackSpeed, ui.activeBackupIdx, useAltCodec = ui.triedAltCodec, forceStandardAudio = ui.triedAacAudioFallback, autoPlay = wasPlayingBeforeBg)
+                }
+            } else if (wasPlayingBeforeBg) {
+                playerHost.exoPlayer.playWhenReady = true
+            }
             delay(50)
             if (ui.pausedBarVisible) runCatching { ui.pauseFirstFocus.requestFocus() }
             else runCatching { ui.rootFocus.requestFocus() }

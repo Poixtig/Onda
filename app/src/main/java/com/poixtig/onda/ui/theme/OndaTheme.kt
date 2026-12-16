@@ -46,20 +46,20 @@ val OndaLightPalette = OndaPalette(
 
 val OndaDarkPalette = OndaPalette(
     isDark = true,
-    background = Color(0xFF0C0D10),
-    surface = Color(0xFF181A20),
-    surfaceElevated = Color(0xFF252832),
-    glassNav = Color(0xD81B1E26),
+    background = Color(0xFF111318),
+    surface = Color(0xFF1A1D24),
+    surfaceElevated = Color(0xFF242833),
+    glassNav = Color(0xDD1C2029),
     pink = Color(0xFFFB7299),
     blue = Color(0xFF00AEEC),
     accent = Color(0xFFFB7299),
     accentText = Color(0xFFFB7299),
     warning = Color(0xFFF59E0B),
-    textPrimary = Color(0xFFF5F6F8),
-    textSecondary = Color(0xFF98A0AE),
-    border = Color(0x1EFFFFFF),
-    focusFill = Color(0xFFEBEBF0),
-    focusText = Color(0xFF111216)
+    textPrimary = Color(0xFFE4E7ED),
+    textSecondary = Color(0xFF9AA3B2),
+    border = Color(0x20DCE2EC),
+    focusFill = Color(0xFFE2E6EE),
+    focusText = Color(0xFF12141A)
 )
 
 val LocalOndaPalette = staticCompositionLocalOf { OndaLightPalette }

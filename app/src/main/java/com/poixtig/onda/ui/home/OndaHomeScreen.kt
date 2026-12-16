@@ -67,6 +67,7 @@ fun OndaHomeScreen(
     homeState: OndaHomeState,
     hasUpdate: Boolean,
     jumpToTopSignal: Int,
+    onTopBarFocusChanged: (Boolean) -> Unit = {},
     onToast: (String) -> Unit,
     onOpenPlayer: (List<BiliVideoCard>, Int) -> Unit,
     onOpenPgc: (Long) -> Unit,
@@ -86,6 +87,7 @@ fun OndaHomeScreen(
     val bvidFocusMap = remember { mutableMapOf<String, FocusRequester>() }
     var suppressOkUntilMs by remember { mutableLongStateOf(0L) }
     var upPressTimes by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var lastDpadRepeatMs by remember { mutableLongStateOf(0L) }
     var selfAvatarUrl by remember(settings.dedeUserId) { mutableStateOf("") }
     LaunchedEffect(settings.isLoggedIn, settings.dedeUserId) {
         val mid = settings.dedeUserId.toLongOrNull() ?: 0L
@@ -181,10 +183,19 @@ fun OndaHomeScreen(
         HomeTab.MINE -> homeState.activeMineSub == MineSubTab.HISTORY || homeState.activeMineSub == MineSubTab.FAV || homeState.activeMineSub == MineSubTab.FOLLOW_BANGUMI || homeState.activeMineSub == MineSubTab.FOLLOW_CINEMA
     }
 
+    var primaryFetchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var loadMoreJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
     fun fetchPage(page: Int, isLoadMore: Boolean) {
         val targetKey = currentKey
         val targetCacheKey = cacheKey
-        scope.launch {
+        if (isLoadMore) {
+            loadMoreJob?.cancel()
+        } else {
+            primaryFetchJob?.cancel()
+            loadMoreJob?.cancel()
+        }
+        val launched = scope.launch {
             if (isLoadMore) homeState.loadingMore = true
             else {
                 homeState.loading = true
@@ -295,6 +306,7 @@ fun OndaHomeScreen(
                 }
             }
         }
+        if (isLoadMore) loadMoreJob = launched else primaryFetchJob = launched
     }
 
     // Zero-flicker cache-first tab loading (Recommend pinned for entire session; History always fresh)
@@ -364,6 +376,12 @@ fun OndaHomeScreen(
                     jumpToTopNav(showHint = true)
                     return@onPreviewKeyEvent true
                 }
+                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount > 0 &&
+                    (kc == KeyEvent.KEYCODE_DPAD_UP || kc == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastDpadRepeatMs < 90L) return@onPreviewKeyEvent true
+                    lastDpadRepeatMs = nowMs
+                }
                 if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
                     val now = System.currentTimeMillis()
                     val recent = (upPressTimes + now).filter { now - it < 700L }
@@ -376,7 +394,7 @@ fun OndaHomeScreen(
                 }
                 false
             }
-            .padding(horizontal = 24.dp, vertical = 14.dp),
+            .padding(horizontal = 34.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // ==================== TOP NAV BAR (Apple tvOS Frosted Glass Floating Capsule + Landing Micro-Motion) ====================
@@ -384,6 +402,7 @@ fun OndaHomeScreen(
         Row(
             Modifier
                 .fillMaxWidth()
+                .onFocusChanged { onTopBarFocusChanged(it.hasFocus) }
                 .graphicsLayer {
                     val s = 1f + 0.018f * pulseVal
                     scaleX = s
@@ -637,11 +656,20 @@ fun OndaHomeScreen(
             when {
                 homeState.loading -> OndaSkeletonGrid()
                 homeState.errorMsg != null && ((isPosterGrid && homeState.pgcItems.isEmpty()) || (!isPosterGrid && homeState.items.isEmpty())) -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val retryFocus = remember { FocusRequester() }
+                    var errFocused by remember { mutableStateOf(false) }
+                    LaunchedEffect(homeState.errorMsg) {
+                        repeat(12) {
+                            delay(30)
+                            if (errFocused) return@LaunchedEffect
+                            runCatching { retryFocus.requestFocus() }
+                        }
+                    }
+                    Box(Modifier.fillMaxSize().onFocusChanged { errFocused = it.hasFocus }, contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(homeState.errorMsg!!, color = p.textSecondary, fontSize = 15.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OndaFocusPill("重试", active = true) { homeState.refreshNonce++ }
+                                OndaFocusPill("重试", active = true, modifier = Modifier.focusRequester(retryFocus)) { homeState.refreshNonce++ }
                                 if (!settings.isLoggedIn) OndaFocusPill("去扫码登录") { onOpenLogin() }
                             }
                         }
@@ -683,8 +711,10 @@ fun OndaHomeScreen(
                     val lastVisibleVideoIdx by remember(homeState.gridState) {
                         derivedStateOf { homeState.gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
                     }
-                    LaunchedEffect(lastVisibleVideoIdx, homeState.items.size) {
-                        if (lastVisibleVideoIdx < 0 || homeState.items.isEmpty()) return@LaunchedEffect
+                    LaunchedEffect(lastVisibleVideoIdx, homeState.items.size, homeState.gridState.isScrollInProgress) {
+                        if (lastVisibleVideoIdx < 0 || homeState.items.isEmpty() || homeState.gridState.isScrollInProgress) return@LaunchedEffect
+                        delay(120L)
+                        if (homeState.gridState.isScrollInProgress) return@LaunchedEffect
                         val loader = coil.Coil.imageLoader(ctx)
                         val start = lastVisibleVideoIdx + 1
                         val end = (start + 4).coerceAtMost(homeState.items.size)
@@ -761,6 +791,9 @@ fun OndaHomeScreen(
                                             delay(50)
                                             if (neighborKey != null) {
                                                 runCatching { bvidFocusMap[neighborKey]?.requestFocus() }
+                                            } else {
+                                                val tIdx = HomeTab.values().indexOf(homeState.activeTab).coerceAtLeast(0)
+                                                runCatching { tabRequesters[tIdx].requestFocus() }
                                             }
                                         }
                                     }

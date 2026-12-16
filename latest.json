@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.21",
-  "versionCode": 87,
+  "versionName": "1.0.22",
+  "versionCode": 88,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.21/Onda-v1.0.21-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.21（分P云端续播与心跳上报精准修复）：\n1. 分P切集不再错用上一P进度：云端进度读取（/x/player/wbi/v2）严格校验 last_play_cid == 当前分P cid，且同视频内自动连播/手动切P直接从头起播（不套用上一P未播完时长），同时保留从观看历史直达指定分P续播；\n2. 修复多P心跳上报 cid 错误：播放心跳由固定上报 P1 的 d.cid 修正为上报当前正在播放分P的 activeCid，切P加载期间暂停旧分P心跳，并在单P自然播完时向云端上报完结状态（played_time = -1）；\n3. 切P/切视频时立即重置本地挂起续播游标（savedResumePosMs），避免后台恢复或卡顿切线误跳转。",
-  "notes": "Onda v1.0.21（分P云端续播与心跳上报精准修复）：\n1. 分P切集不再错用上一P进度：云端进度读取（/x/player/wbi/v2）严格校验 last_play_cid == 当前分P cid，且同视频内自动连播/手动切P直接从头起播（不套用上一P未播完时长），同时保留从观看历史直达指定分P续播；\n2. 修复多P心跳上报 cid 错误：播放心跳由固定上报 P1 的 d.cid 修正为上报当前正在播放分P的 activeCid，切P加载期间暂停旧分P心跳，并在单P自然播完时向云端上报完结状态（played_time = -1）；\n3. 切P/切视频时立即重置本地挂起续播游标（savedResumePosMs），避免后台恢复或卡顿切线误跳转。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.22/Onda-v1.0.22-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.22（小米 Mini LED 4K 大屏深度体验、GPU 渲染与稳定性专项优化）：\n1. 焦点引擎与零延迟返回：修复首页报错/空态页及删空列表焦点丢失问题；退出确认弹窗升级为独立 Dialog 窗口并加装焦点围栏防穿透；首页改为 0ms 零延迟返回（网格内按返回直达顶栏，顶栏按返回即刻弹出退出确认，消除 320ms 滞涩）；\n2. Mali-G52 GPU 减负与 Mini LED 暗光防光晕：移除弹窗背景 4K 全屏实时 AGSL/Blur 链式滤镜（改为轻量淡入遮罩），关闭暗黑模式大半径离屏阴影，优化暗黑灰阶（#111318 / #E4E7ED）抑制多分区光晕，并将卡片标题提升至 14sp 适配 3.5 米客厅观看；\n3. Android 14 / 澎湃 OS 3 稳定性治理：后台进入 UP 主空间超时自动释放 MediaCodec 硬解实例防解码耗尽；DLNA MulticastLock 绑定前台生命周期（息屏/退后台自动释放）；自更新镜像竞速支持真正取消在途 Socket 并分批探测；首页切 Tab 立即取消旧请求并加入长按方向键节流与滚屏预加载防抖；\n4. 弹幕长时内存治理：直播弹幕改为 O(1) 有界环形队列（上限 300），点播弹幕自动淘汰过期段并限容 3000 条，消除长时观影 GC 抖动。",
+  "notes": "Onda v1.0.22（小米 Mini LED 4K 大屏深度体验、GPU 渲染与稳定性专项优化）：\n1. 焦点引擎与零延迟返回：修复首页报错/空态页及删空列表焦点丢失问题；退出确认弹窗升级为独立 Dialog 窗口并加装焦点围栏防穿透；首页改为 0ms 零延迟返回（网格内按返回直达顶栏，顶栏按返回即刻弹出退出确认，消除 320ms 滞涩）；\n2. Mali-G52 GPU 减负与 Mini LED 暗光防光晕：移除弹窗背景 4K 全屏实时 AGSL/Blur 链式滤镜（改为轻量淡入遮罩），关闭暗黑模式大半径离屏阴影，优化暗黑灰阶（#111318 / #E4E7ED）抑制多分区光晕，并将卡片标题提升至 14sp 适配 3.5 米客厅观看；\n3. Android 14 / 澎湃 OS 3 稳定性治理：后台进入 UP 主空间超时自动释放 MediaCodec 硬解实例防解码耗尽；DLNA MulticastLock 绑定前台生命周期（息屏/退后台自动释放）；自更新镜像竞速支持真正取消在途 Socket 并分批探测；首页切 Tab 立即取消旧请求并加入长按方向键节流与滚屏预加载防抖；\n4. 弹幕长时内存治理：直播弹幕改为 O(1) 有界环形队列（上限 300），点播弹幕自动淘汰过期段并限容 3000 条，消除长时观影 GC 抖动。"
 }

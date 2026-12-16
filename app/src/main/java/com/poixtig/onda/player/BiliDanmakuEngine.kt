@@ -138,6 +138,29 @@ object BiliDanmakuRepo {
         }
         return buckets.values.map { (e, c) -> if (c >= 2) e.copy(content = "${e.content} ×$c") else e }.sortedBy { it.progressMs }
     }
+
+    /**
+     * Merges and prunes VOD danmaku timeline to prevent unbounded memory growth during multi-hour viewing.
+     */
+    fun mergeAndPruneTimeline(
+        existing: List<BiliDanmakuElem>,
+        incoming: List<BiliDanmakuElem>,
+        nowMs: Long,
+        maxItems: Int = 3_000
+    ): List<BiliDanmakuElem> {
+        if (incoming.isEmpty()) return existing
+        val minKeepMs = (nowMs - 60_000L).coerceAtLeast(0L)
+        val seen = HashSet<Long>(existing.size + incoming.size)
+        val out = ArrayList<BiliDanmakuElem>((existing.size + incoming.size).coerceAtMost(maxItems + 256))
+        for (e in existing) {
+            if (e.progressMs >= minKeepMs && (e.id == 0L || seen.add(e.id))) out.add(e)
+        }
+        for (e in incoming) {
+            if (e.progressMs >= minKeepMs && (e.id == 0L || seen.add(e.id))) out.add(e)
+        }
+        out.sortBy { it.progressMs }
+        return if (out.size > maxItems) out.subList(out.size - maxItems, out.size).toList() else out
+    }
 }
 
 /**
@@ -231,20 +254,28 @@ class OndaDanmakuView(context: Context) : View(context) {
         invalidate()
     }
 
+    private val liveQueue = ArrayDeque<BiliDanmakuElem>(64)
+
     fun enqueueLiveText(text: String, colorRgb: Int = 0xFFFFFF) {
         if (!enabledFlag || text.isBlank()) return
         val nowMs = (exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: virtualPosMs.toLong().coerceAtLeast(0L)) + 60L
-        appendTimeline(listOf(BiliDanmakuElem(id = System.nanoTime(), progressMs = nowMs, mode = 1, colorInt = (0xFF000000.toInt() or (colorRgb and 0x00FFFFFF)), content = text, weight = 10)))
+        while (liveQueue.size >= 300) liveQueue.removeFirst()
+        liveQueue.addLast(
+            BiliDanmakuElem(
+                id = System.nanoTime(),
+                progressMs = nowMs,
+                mode = 1,
+                colorInt = (0xFF000000.toInt() or (colorRgb and 0x00FFFFFF)),
+                content = text,
+                weight = 10
+            )
+        )
     }
 
     fun appendTimeline(more: List<BiliDanmakuElem>) {
         if (more.isEmpty()) return
-        val seen = HashSet<Long>(timeline.size + more.size)
-        for (e in timeline) seen.add(e.id)
-        val fresh = more.filter { it.id == 0L || it.id !in seen }
-        if (fresh.isEmpty()) return
-        val merged = (timeline + fresh).sortedBy { it.progressMs }
         val nowMs = virtualPosMs.toLong()
+        val merged = BiliDanmakuRepo.mergeAndPruneTimeline(timeline, more, nowMs, maxItems = 3_000)
         timeline = merged
         cursorIdx = merged.indexOfFirst { it.progressMs >= nowMs }.let { if (it < 0) merged.size else it }
     }
@@ -378,11 +409,31 @@ class OndaDanmakuView(context: Context) : View(context) {
         val nowMs = virtualPosMs.toLong()
         val w = width.toFloat().coerceAtLeast(1f)
         val hPx = height.toFloat().coerceAtLeast(1f)
-        if (enabledFlag && active.size < 64 && timeline.isNotEmpty() && w > 10f) {
+        if (enabledFlag && active.size < 64 && (timeline.isNotEmpty() || liveQueue.isNotEmpty()) && w > 10f) {
             val lineH = (textPaint.textSize * 1.48f).coerceAtLeast(32f)
             val availTracks = ((hPx - topPadPx - 12f) / lineH).toInt().coerceIn(4, trackFreeAt.size)
             val maxTracks = kotlin.math.ceil((availTracks * areaRatio).toDouble()).toInt().coerceIn(2, availTracks)
             var spawned = 0
+            while (liveQueue.isNotEmpty() && spawned < 3) {
+                val e = liveQueue.removeFirst()
+                val tw = textPaint.measureText(e.content)
+                val spd = ((w + tw) / 7_200f) * speed
+                var picked = -1
+                for (t in 0 until maxTracks) {
+                    if (trackFreeAt[t] <= nowMs) { picked = t; break }
+                }
+                if (picked < 0) break
+                trackFreeAt[picked] = nowMs + ((tw + 56f) / spd).toLong()
+                val item = if (itemPool.isNotEmpty()) itemPool.removeFirst() else ActiveItem()
+                item.text = e.content
+                item.colorInt = e.colorInt
+                item.track = picked
+                item.speedPxPerMs = spd
+                item.x = w + 12f
+                recordSprite(item)
+                active.add(item)
+                spawned++
+            }
             while (cursorIdx < timeline.size && spawned < 3 && timeline[cursorIdx].progressMs <= nowMs) {
                 val e = timeline[cursorIdx++]
                 if (nowMs - e.progressMs > 1_500L) continue

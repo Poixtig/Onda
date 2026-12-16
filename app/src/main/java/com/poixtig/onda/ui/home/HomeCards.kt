@@ -158,12 +158,12 @@ internal fun HomeVideoCard(card: BiliVideoCard, modifier: Modifier = Modifier, o
         Text(
             card.title,
             color = p.textPrimary,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 17.sp,
-            modifier = Modifier.height(34.dp)
+            lineHeight = 19.sp,
+            modifier = Modifier.height(38.dp)
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(card.authorName, color = p.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

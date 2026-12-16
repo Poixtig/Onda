@@ -63,19 +63,40 @@ private sealed interface OndaRoute {
 }
 
 class MainActivity : ComponentActivity() {
+    private var savedTabIdx: Int = 0
+    private var savedHomeSubIdx: Int = 0
+
     override fun attachBaseContext(newBase: Context) {
         val cfg = Configuration(newBase.resources.configuration).apply { fontScale = 1.0f }
         super.attachBaseContext(newBase.createConfigurationContext(cfg))
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("onda_tab_idx", savedTabIdx)
+        outState.putInt("onda_home_sub_idx", savedHomeSubIdx)
+    }
+
     @OptIn(ExperimentalTvMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val isRecreated = savedInstanceState != null
+        savedTabIdx = savedInstanceState?.getInt("onda_tab_idx", 0) ?: 0
+        savedHomeSubIdx = savedInstanceState?.getInt("onda_home_sub_idx", 0) ?: 0
         val app = application as OndaApp
         setContent {
             val settings by app.preferences.settings.collectAsState()
             val scope = rememberCoroutineScope()
-            val homeState = remember { OndaHomeState() }
+            val homeState = remember {
+                OndaHomeState().apply {
+                    activeTab = com.poixtig.onda.ui.home.HomeTab.values().getOrElse(savedTabIdx) { com.poixtig.onda.ui.home.HomeTab.HOME }
+                    activeHomeSub = com.poixtig.onda.ui.home.HomeSubTab.values().getOrElse(savedHomeSubIdx) { com.poixtig.onda.ui.home.HomeSubTab.RECOMMEND }
+                }
+            }
+            LaunchedEffect(homeState.activeTab, homeState.activeHomeSub) {
+                savedTabIdx = com.poixtig.onda.ui.home.HomeTab.values().indexOf(homeState.activeTab).coerceAtLeast(0)
+                savedHomeSubIdx = com.poixtig.onda.ui.home.HomeSubTab.values().indexOf(homeState.activeHomeSub).coerceAtLeast(0)
+            }
             val searchState = remember { OndaSearchState() }
             var lastPgcExitedEpId by remember { mutableLongStateOf(0L) }
             val upSpaceCache = remember {
@@ -84,7 +105,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            var showSplash by remember { mutableStateOf(true) }
+            var showSplash by remember { mutableStateOf(!isRecreated) }
+            var homeTopBarFocused by remember { mutableStateOf(false) }
             var routeStack by remember { mutableStateOf<List<OndaRoute>>(listOf(OndaRoute.Home)) }
             var showLogin by remember { mutableStateOf(false) }
             var showSettings by remember { mutableStateOf(false) }
@@ -135,6 +157,22 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+            val actLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            DisposableEffect(actLifecycle, settings.dlnaCastEnabled) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
+                    when (ev) {
+                        androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                            if (settings.dlnaCastEnabled) dlnaReceiver.start()
+                        }
+                        androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                            dlnaReceiver.stop()
+                        }
+                        else -> Unit
+                    }
+                }
+                actLifecycle.lifecycle.addObserver(obs)
+                onDispose { actLifecycle.lifecycle.removeObserver(obs) }
+            }
             DisposableEffect(Unit) {
                 onDispose { dlnaReceiver.shutdown() }
             }
@@ -168,8 +206,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                val elapsed = System.currentTimeMillis() - startMs
-                if (elapsed < 1150L) delay(1150L - elapsed)
+                if (!isRecreated) {
+                    val elapsed = System.currentTimeMillis() - startMs
+                    if (elapsed < 1150L) delay(1150L - elapsed)
+                }
                 showSplash = false
             }
 
@@ -186,23 +226,14 @@ class MainActivity : ComponentActivity() {
                 OndaUpdater.checkLatest(app.httpClient, app.preferences.settings.value.updateChannel).onSuccess { availableUpdate = it }
             }
 
-            // Home BACK behavior:
-            // - Double-BACK within 320ms -> Jump directly to Top Channel Bar!
-            // - Single-BACK -> Open Exit Confirmation Dialog ("是" / "否")!
+            // Zero-latency Home BACK behavior:
+            // - Inside content grid -> 0ms jump to Top Channel Bar
+            // - Already on Top Channel Bar -> 0ms open Exit Confirmation Dialog
             BackHandler(enabled = (!showSplash && currentRoute == OndaRoute.Home && !showLogin && !showSettings && !showExitDialog)) {
-                val now = System.currentTimeMillis()
-                if (now - lastHomeBackMs <= 320L) {
-                    homeBackJob?.cancel()
-                    homeBackJob = null
-                    lastHomeBackMs = 0L
+                if (!homeTopBarFocused && (homeState.gridState.firstVisibleItemIndex > 0 || homeState.items.isNotEmpty() || homeState.pgcItems.isNotEmpty())) {
                     jumpToTopSignal++
                 } else {
-                    lastHomeBackMs = now
-                    homeBackJob?.cancel()
-                    homeBackJob = scope.launch {
-                        delay(320L)
-                        showExitDialog = true
-                    }
+                    showExitDialog = true
                 }
             }
 
@@ -282,6 +313,7 @@ class MainActivity : ComponentActivity() {
                                     homeState = homeState,
                                     hasUpdate = availableUpdate != null,
                                     jumpToTopSignal = jumpToTopSignal,
+                                    onTopBarFocusChanged = { homeTopBarFocused = it },
                                     onToast = { showToast(it) },
                                     onOpenPlayer = { list, idx -> pushRoute(OndaRoute.Player(list, idx)) },
                                     onOpenPgc = { sid -> lastPgcExitedEpId = 0L; pushRoute(OndaRoute.PgcDetail(sid)) },
@@ -374,7 +406,7 @@ class MainActivity : ComponentActivity() {
                                 .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(10.dp))
                                 .padding(horizontal = 18.dp, vertical = 8.dp)
                         ) {
-                            Text(m, color = Color.White, fontSize = 13.sp)
+                            Text(m, color = Color(0xFFE4E7ED), fontSize = 13.sp)
                         }
                     }
                 }
