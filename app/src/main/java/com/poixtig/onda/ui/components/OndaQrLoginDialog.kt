@@ -13,7 +13,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -76,8 +79,12 @@ fun OndaQrLoginDialog(
         }
     }
 
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+    ) {
     Box(
-        Modifier.fillMaxSize().background(Color(0xBB000000))
+        Modifier.fillMaxSize().background(Color(0xB805060A))
             .onFocusChanged { dialogFocused = it.hasFocus }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) { onDismiss(); true } else false
@@ -96,11 +103,18 @@ fun OndaQrLoginDialog(
                     ?: Text("加载中...", color = Color.DarkGray, fontSize = 13.sp)
             }
             Text(status, color = p.textSecondary, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                Modifier.focusProperties {
+                    up = FocusRequester.Cancel
+                    down = FocusRequester.Cancel
+                },
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OndaFocusPill("刷新二维码", onClick = { refreshKey++ })
                 OndaFocusPill("关闭", modifier = Modifier.focusRequester(closeFocus), onClick = onDismiss)
             }
         }
+    }
     }
 }
 

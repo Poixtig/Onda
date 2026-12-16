@@ -63,13 +63,19 @@ object OndaDiagnostics {
 
     fun computeQoeSummary(lines: List<String>): String {
         var starts = 0; var errors = 0; var masks = 0; var sponsors = 0
+        var ttffSum = 0L; var ttffCount = 0
         for (l in lines) {
             if (l.contains("[Player]") && l.contains("Start qn=")) starts++
             if (l.contains("[Player]") && l.contains("Error ")) errors++
+            if (l.contains("[Player]") && l.contains("FirstFrame ")) {
+                val ms = l.substringAfter("FirstFrame ").substringBefore("ms").toLongOrNull()
+                if (ms != null && ms > 0L) { ttffSum += ms; ttffCount++ }
+            }
             if (l.contains("[WebMask]") && l.contains("Found mask")) masks++
             if (l.contains("[SponsorBlock]") && l.contains("Found ")) sponsors++
         }
-        return "starts=$starts errors=$errors webMasks=$masks sponsorHits=$sponsors"
+        val avgTtff = if (ttffCount > 0) "${ttffSum / ttffCount}ms" else "n/a"
+        return "starts=$starts errors=$errors avgTtff=$avgTtff webMasks=$masks sponsorHits=$sponsors"
     }
 
     fun buildReport(): String = buildString {

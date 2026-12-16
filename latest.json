@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.27",
-  "versionCode": 93,
+  "versionName": "1.0.28",
+  "versionCode": 94,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.27/Onda-v1.0.27-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.27（列表重复 Key 闪退根除与 Mali-G52 网格渲染减负）：\n1. 彻底消除 Compose 列表重复 Key 闪退：为首页视频流、播放器分 P 选集、合集与侧边选集列表统一补全索引复合 Key，并在首页瀑布流首屏与分页合并阶段对重复 bvid/房间号自动去重；\n2. Mali-G52 MC1 网格滑动减负：移除首页视频卡片的 .animateItem() 整屏弹簧重排动画，降低快速分页与移除卡片时的 GPU 掉帧。",
-  "notes": "Onda v1.0.27（列表重复 Key 闪退根除与 Mali-G52 网格渲染减负）：\n1. 彻底消除 Compose 列表重复 Key 闪退：为首页视频流、播放器分 P 选集、合集与侧边选集列表统一补全索引复合 Key，并在首页瀑布流首屏与分页合并阶段对重复 bvid/房间号自动去重；\n2. Mali-G52 MC1 网格滑动减负：移除首页视频卡片的 .animateItem() 整屏弹簧重排动画，降低快速分页与移除卡片时的 GPU 掉帧。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.28/Onda-v1.0.28-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.28（扫码登录焦点隔离、设置页防光晕柔白与首帧耗时统计）：\n1. 扫码登录弹窗独立焦点隔离：将 OndaQrLoginDialog 升级为独立 Dialog 容器并锁定按钮行上下焦点边界，彻底杜绝按方向键焦点漏到底层首页；\n2. 设置页 Mini LED 防光晕柔白：将设置页标题与选中项文字由刺眼纯白（#FFFFFF）替换为柔亮灰（#E4E7ED），消除夜间暗光环境分区背光光晕；\n3. 诊断报告 QoE 增强：computeQoeSummary 新增首帧平均起播耗时（avgTtff）统计，便于快速定位弱网或解码瓶颈。",
+  "notes": "Onda v1.0.28（扫码登录焦点隔离、设置页防光晕柔白与首帧耗时统计）：\n1. 扫码登录弹窗独立焦点隔离：将 OndaQrLoginDialog 升级为独立 Dialog 容器并锁定按钮行上下焦点边界，彻底杜绝按方向键焦点漏到底层首页；\n2. 设置页 Mini LED 防光晕柔白：将设置页标题与选中项文字由刺眼纯白（#FFFFFF）替换为柔亮灰（#E4E7ED），消除夜间暗光环境分区背光光晕；\n3. 诊断报告 QoE 增强：computeQoeSummary 新增首帧平均起播耗时（avgTtff）统计，便于快速定位弱网或解码瓶颈。"
 }

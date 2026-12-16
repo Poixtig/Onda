@@ -122,7 +122,7 @@ fun OndaSettingsDialog(
                 Modifier.weight(1f).focusProperties { left = FocusRequester.Cancel; right = FocusRequester.Cancel },
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item { Text("Onda 设置 · v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold) }
+                item { Text("Onda 设置 · v${BuildConfig.VERSION_NAME}", color = p.textPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold) }
                 item {
                     SettingRow("外观主题", settings.themeMode.label, Modifier.focusRequester(firstFocus)) {
                         val all = ThemeMode.values()
@@ -425,8 +425,8 @@ private fun SettingRow(title: String, value: String, modifier: Modifier = Modifi
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, color = if (f) Color.White else p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Text(value, color = if (f) Color.White else p.textSecondary, fontSize = 13.sp)
+        Text(title, color = if (f) Color(0xFFE4E7ED) else p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(value, color = if (f) Color(0xFFE4E7ED) else p.textSecondary, fontSize = 13.sp)
     }
 }
 

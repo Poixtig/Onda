@@ -351,4 +351,17 @@ class OndaCoreUnitTest {
         assertEquals(30_000L, com.poixtig.onda.player.BiliLiveDanmakuClient.computeReconnectBackoffMs(4))
         assertEquals(30_000L, com.poixtig.onda.player.BiliLiveDanmakuClient.computeReconnectBackoffMs(9))
     }
+
+    @Test
+    fun diagnosticsQoeSummaryComputesAverageFirstFrameLatency() {
+        val lines = listOf(
+            "12:00:00.000 [Player][main] Start qn=116 codec=12",
+            "12:00:00.450 [Player][main] FirstFrame 450ms host=upos.bilivideo.com",
+            "12:00:05.000 [Player][main] Start qn=116 codec=12",
+            "12:00:05.250 [Player][main] FirstFrame 250ms host=upos.bilivideo.com"
+        )
+        val qoe = com.poixtig.onda.diag.OndaDiagnostics.computeQoeSummary(lines)
+        assertTrue(qoe.contains("starts=2"))
+        assertTrue(qoe.contains("avgTtff=350ms"))
+    }
 }
