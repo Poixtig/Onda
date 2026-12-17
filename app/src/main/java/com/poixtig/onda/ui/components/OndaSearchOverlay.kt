@@ -403,7 +403,7 @@ fun OndaSearchOverlay(
                                     Modifier.fillMaxWidth()
                                         .let { if (i == 0) it.focusRequester(firstSuggestFocus) else it }
                                         .background(if (f) p.pink else p.surfaceElevated, RoundedCornerShape(10.dp))
-                                        .border(1.dp, if (f) Color.White else p.border, RoundedCornerShape(10.dp))
+                                        .border(1.dp, if (f) Color(0xFFE4E7ED) else p.border, RoundedCornerShape(10.dp))
                                         .onFocusChanged { f = it.isFocused }
                                         .focusable()
                                         .onPreviewKeyEvent { ev ->
@@ -415,8 +415,8 @@ fun OndaSearchOverlay(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(sg, color = if (f) Color.White else p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text("搜索 ›", color = if (f) Color.White else p.textSecondary, fontSize = 12.sp)
+                                    Text(sg, color = if (f) Color(0xFFE4E7ED) else p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text("搜索 ›", color = if (f) Color(0xFFE4E7ED) else p.textSecondary, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -444,7 +444,7 @@ fun OndaSearchOverlay(
                                     Modifier.fillMaxWidth()
                                         .let { if (i == 0) it.focusRequester(firstHotFocus) else it }
                                         .background(if (f) p.pink else p.surfaceElevated, RoundedCornerShape(10.dp))
-                                        .border(1.dp, if (f) Color.White else p.border, RoundedCornerShape(10.dp))
+                                        .border(1.dp, if (f) Color(0xFFE4E7ED) else p.border, RoundedCornerShape(10.dp))
                                         .onFocusChanged { f = it.isFocused }
                                         .focusable()
                                         .onPreviewKeyEvent { ev ->
@@ -456,8 +456,8 @@ fun OndaSearchOverlay(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("${i + 1}", color = if (f) Color.White else if (i < 3) p.pink else p.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                                    Text(hw, color = if (f) Color.White else p.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${i + 1}", color = if (f) Color(0xFFE4E7ED) else if (i < 3) p.pink else p.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text(hw, color = if (f) Color(0xFFE4E7ED) else p.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

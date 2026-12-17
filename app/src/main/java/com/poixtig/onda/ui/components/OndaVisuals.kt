@@ -132,7 +132,7 @@ fun OndaVideoStatBar(
             val isDone = progressSec > 0L && progressSec >= (durationSec * 0.95).toLong()
             Text(
                 if (isDone) "已看完" else formatOndaDuration(durationSec),
-                color = if (isDone) p.pink else Color.White,
+                color = if (isDone) p.pink else Color(0xFFE4E7ED),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )

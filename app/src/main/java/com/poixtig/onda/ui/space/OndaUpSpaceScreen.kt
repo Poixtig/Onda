@@ -390,7 +390,7 @@ fun OndaUpSpaceScreen(
                                 Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                                     .graphicsLayer { scaleX = sc; scaleY = sc }
                                     .clip(RoundedCornerShape(10.dp))
-                                    .border(2.dp, if (f) (if (p.isDark) Color.White else p.pink) else Color.Transparent, RoundedCornerShape(10.dp))
+                                    .border(2.dp, if (f) (if (p.isDark) Color(0xFFE4E7ED) else p.pink) else Color.Transparent, RoundedCornerShape(10.dp))
                             ) {
                                 AsyncImage(
                                     model = coverReq,

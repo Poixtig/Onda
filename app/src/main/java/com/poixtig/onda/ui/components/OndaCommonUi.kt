@@ -120,7 +120,7 @@ fun OndaFocusPill(
                         .padding(horizontal = 5.dp, vertical = 1.5.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(badgeText, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                    Text(badgeText, color = Color(0xFFE4E7ED), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                 }
             }
         }

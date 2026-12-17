@@ -255,7 +255,7 @@ fun OndaPgcDetailScreen(
                             )
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(d.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    Text(d.title, color = Color(0xFFE4E7ED), fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                     if (d.score.isNotBlank()) {
                                         Box(Modifier.background(Color(0x33FFB84D), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp)) {
                                             Text(d.score, color = Color(0xFFFFC857), fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -311,7 +311,7 @@ fun OndaPgcDetailScreen(
                         Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(Modifier.width(4.dp).height(16.dp).background(p.pink, RoundedCornerShape(2.dp)))
-                                Text("${mainSection?.title ?: "正片"} (${mainEpisodes.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("${mainSection?.title ?: "正片"} (${mainEpisodes.size})", color = Color(0xFFE4E7ED), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             }
                             if (chunkCount > 1) {
                                 LazyRow(state = rangeBarRowState, modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -384,7 +384,7 @@ fun OndaPgcDetailScreen(
                             Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(Modifier.width(4.dp).height(16.dp).background(Color(0xFF00AEEC), RoundedCornerShape(2.dp)))
-                                    Text("${sec.title} (${sec.episodes.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    Text("${sec.title} (${sec.episodes.size})", color = Color(0xFFE4E7ED), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                 }
                                 val secPlayCards = remember(sec.id, sec.episodes.size) { toPlayCards(sec.episodes) }
                                 LazyRow(
@@ -474,7 +474,7 @@ private fun PgcEpisodeCard(
                         .background(badgeBg, RoundedCornerShape(5.dp))
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
-                    Text(ep.badge, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(ep.badge, color = Color(0xFFE4E7ED), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
             // Top-left active playing / last watched indicator
@@ -487,7 +487,7 @@ private fun PgcEpisodeCard(
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     MiniEqualizerBars()
-                    Text("上次看到", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("上次看到", color = Color(0xFFE4E7ED), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
             // Bottom watched progress bar
@@ -502,7 +502,7 @@ private fun PgcEpisodeCard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (ep.title.isNotBlank() && ep.title.all { it.isDigit() }) "第 ${ep.title} 集" else ep.title.ifBlank { "视频" },
-                    color = if (focused || isCurrent) p.pink else Color.White,
+                    color = if (focused || isCurrent) p.pink else Color(0xFFE4E7ED),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
@@ -534,8 +534,8 @@ private fun MiniEqualizerBars() {
     val b2 by inf.animateFloat(1f, 0.25f, infiniteRepeatable(tween(360), RepeatMode.Reverse), label = "b2")
     val b3 by inf.animateFloat(0.45f, 0.95f, infiniteRepeatable(tween(480), RepeatMode.Reverse), label = "b3")
     Row(Modifier.height(9.dp), horizontalArrangement = Arrangement.spacedBy(1.5.dp), verticalAlignment = Alignment.Bottom) {
-        Box(Modifier.width(2.dp).fillMaxHeight(b1).background(Color.White, RoundedCornerShape(1.dp)))
-        Box(Modifier.width(2.dp).fillMaxHeight(b2).background(Color.White, RoundedCornerShape(1.dp)))
-        Box(Modifier.width(2.dp).fillMaxHeight(b3).background(Color.White, RoundedCornerShape(1.dp)))
+        Box(Modifier.width(2.dp).fillMaxHeight(b1).background(Color(0xFFE4E7ED), RoundedCornerShape(1.dp)))
+        Box(Modifier.width(2.dp).fillMaxHeight(b2).background(Color(0xFFE4E7ED), RoundedCornerShape(1.dp)))
+        Box(Modifier.width(2.dp).fillMaxHeight(b3).background(Color(0xFFE4E7ED), RoundedCornerShape(1.dp)))
     }
 }

@@ -167,7 +167,7 @@ fun OndaTripleChargeOverlay(progress: Float, burst: Boolean = false, modifier: M
                             }
                         }
                     }
-                    Text(title, color = if (burst || clamped >= 0.95f) pink else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(title, color = if (burst || clamped >= 0.95f) pink else Color(0xFFE4E7ED), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -205,7 +205,7 @@ fun OndaSeekCenterBadge(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(arrow, color = pink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(targetTimeText, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(targetTimeText, color = Color(0xFFE4E7ED), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Text("/ $totalTimeText", color = Color(0xAAFFFFFF), fontSize = 14.sp)
             Text(sign, color = pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
@@ -276,12 +276,12 @@ fun OndaInteractIconButton(
         else -> Color(0x1EFFFFFF)
     }
     val borderCol = when {
-        focused -> Color.White
+        focused -> Color(0xFFE4E7ED)
         active -> pink.copy(alpha = 0.72f)
         else -> Color(0x30FFFFFF)
     }
     val contentCol = when {
-        focused -> Color.White
+        focused -> Color(0xFFE4E7ED)
         active -> pink
         else -> Color(0xEEFFFFFF)
     }

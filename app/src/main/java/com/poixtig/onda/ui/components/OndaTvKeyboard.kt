@@ -121,7 +121,7 @@ internal fun OndaTvKeyboardPanel(
                 Box(
                     Modifier.fillMaxWidth()
                         .background(p.surfaceElevated, RoundedCornerShape(12.dp))
-                        .border(1.5.dp, Color.White, RoundedCornerShape(12.dp))
+                        .border(1.5.dp, Color(0xFFE4E7ED), RoundedCornerShape(12.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     AndroidView(
@@ -372,7 +372,7 @@ internal fun OndaTvKeyboardPanel(
                                 .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(digit, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(digit, color = Color(0xFFE4E7ED), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
                         OndaWheelBubble(lRight)
                     }
@@ -426,7 +426,7 @@ private fun OndaTvOsKeyCap(
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text(
                 primary,
-                color = if (focused) (if (isDark) Color(0xFF0E1015) else Color(0xFFF2F6FA)) else if (isDark) Color.White else Color(0xFF161B22),
+                color = if (focused) (if (isDark) Color(0xFF0E1015) else Color(0xFFF2F6FA)) else if (isDark) Color(0xFFE4E7ED) else Color(0xFF161B22),
                 fontSize = if (secondary.isNotBlank()) 15.sp else 13.5.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -467,7 +467,7 @@ private fun OndaCandidateChip(word: String, isDark: Boolean, onClick: () -> Unit
     ) {
         Text(
             word,
-            color = if (focused) (if (isDark) Color(0xFF0E1015) else Color(0xFFF2F6FA)) else if (isDark) Color.White else Color(0xFF161B22),
+            color = if (focused) (if (isDark) Color(0xFF0E1015) else Color(0xFFF2F6FA)) else if (isDark) Color(0xFFE4E7ED) else Color(0xFF161B22),
             fontSize = 13.sp,
             fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1

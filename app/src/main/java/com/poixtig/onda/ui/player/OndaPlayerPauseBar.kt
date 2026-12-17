@@ -77,7 +77,7 @@ internal fun BoxScope.OndaPlayerPauseBar(
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(curCard?.title.orEmpty(), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(curCard?.title.orEmpty(), color = Color(0xFFE4E7ED), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (ui.currentPartLabel.isNotBlank()) {
                         Text(ui.currentPartLabel, color = p.pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -104,7 +104,7 @@ internal fun BoxScope.OndaPlayerPauseBar(
             val dur = playerState.durationMs.coerceAtLeast(1L)
             val ratio = (ui.currentPosMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(formatTime(ui.currentPosMs), color = Color.White, fontSize = 12.sp)
+                Text(formatTime(ui.currentPosMs), color = Color(0xFFE4E7ED), fontSize = 12.sp)
                 Box(Modifier.weight(1f).height(5.dp).background(Color(0x44FFFFFF), RoundedCornerShape(3.dp))) {
                     Box(Modifier.fillMaxHeight().fillMaxWidth(ratio).background(p.pink, RoundedCornerShape(3.dp)))
                     if (ui.chapters.isNotEmpty() && dur > 1_000L) {
@@ -293,7 +293,7 @@ internal fun BoxScope.OndaPlayerPauseBar(
                                     modifier = Modifier.width(86.dp).height(48.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1F2430))
                                 )
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(uCard.title, color = Color.White, fontSize = 12.sp, lineHeight = 14.5.sp, fontWeight = if (uf) FontWeight.Bold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(uCard.title, color = Color(0xFFE4E7ED), fontSize = 12.sp, lineHeight = 14.5.sp, fontWeight = if (uf) FontWeight.Bold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     if (uCard.authorName.isNotBlank()) {
                                         Text(uCard.authorName, color = Color(0x99FFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }

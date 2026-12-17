@@ -423,7 +423,7 @@ fun OndaHomeScreen(
                         .focusRequester(avatarFocus)
                         .graphicsLayer { scaleX = avScale; scaleY = avScale }
                         .background(if (avFocused) p.pink else p.surfaceElevated, RoundedCornerShape(999.dp))
-                        .border(if (avFocused) 2.dp else 1.dp, if (avFocused) Color.White else p.border, RoundedCornerShape(999.dp))
+                        .border(if (avFocused) 2.dp else 1.dp, if (avFocused) Color(0xFFE4E7ED) else p.border, RoundedCornerShape(999.dp))
                         .onFocusChanged { avFocused = it.isFocused }
                         .focusable()
                         .onPreviewKeyEvent { ev ->
@@ -450,12 +450,12 @@ fun OndaHomeScreen(
                             }
                             AsyncImage(model = req, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         } else {
-                            Text(if (settings.isLoggedIn) settings.nickname.take(1).ifBlank { "我" } else "登", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(if (settings.isLoggedIn) settings.nickname.take(1).ifBlank { "我" } else "登", color = Color(0xFFE4E7ED), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     Text(
                         text = if (settings.isLoggedIn) settings.nickname.take(8).ifBlank { "我的账号" } else "扫码登录",
-                        color = if (avFocused) Color.White else p.textPrimary,
+                        color = if (avFocused) Color(0xFFE4E7ED) else p.textPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1

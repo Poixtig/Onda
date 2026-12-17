@@ -69,9 +69,9 @@ internal fun BoxScope.OndaPlayerBottomSeekBar(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(ui.displayTitleWithPart, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(ui.displayTitleWithPart, color = Color(0xFFE4E7ED), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(12.dp))
-                Text("${formatTime(dispMs)} / ${formatTime(dur)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("${formatTime(dispMs)} / ${formatTime(dur)}", color = Color(0xFFE4E7ED), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             Box(Modifier.fillMaxWidth().height(12.dp), contentAlignment = Alignment.CenterStart) {
                 Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x40FFFFFF))) {
@@ -80,7 +80,7 @@ internal fun BoxScope.OndaPlayerBottomSeekBar(
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (playRatio > 0.005f) Spacer(Modifier.weight(playRatio))
-                    Box(Modifier.size(12.dp).background(Color.White, CircleShape).border(2.5.dp, p.pink, CircleShape))
+                    Box(Modifier.size(12.dp).background(Color(0xFFE4E7ED), CircleShape).border(2.5.dp, p.pink, CircleShape))
                     val rem = (1f - playRatio).coerceAtLeast(0.001f)
                     Spacer(Modifier.weight(rem))
                 }
@@ -128,7 +128,7 @@ internal fun BoxScope.OndaLiveWaterfallOverlay(
                             modifier = Modifier.widthIn(max = 120.dp),
                         )
                     }
-                    Text(dm.text, color = Color.White.copy(alpha = alpha), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(dm.text, color = Color(0xFFE4E7ED).copy(alpha = alpha), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -154,7 +154,7 @@ internal fun BoxScope.OndaSubtitleOverlay(
         ) {
             Text(
                 subText,
-                color = Color.White,
+                color = Color(0xFFE4E7ED),
                 fontSize = (20f * settings.subtitleSizeScale).sp,
                 fontWeight = FontWeight.SemiBold,
                 lineHeight = (26f * settings.subtitleSizeScale).sp,
@@ -180,7 +180,7 @@ internal fun BoxScope.OndaCloudResumePrompt(ui: OndaPlayerUiState) {
         ) {
             Box(Modifier.size(8.dp).background(p.pink, CircleShape))
             Text("已续播至 ${formatTime(ui.restartPromptFromMs)}", color = Color(0xCCFFFFFF), fontSize = 13.sp)
-            Text("· 按确认键从头播放", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("· 按确认键从头播放", color = Color(0xFFE4E7ED), fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -253,14 +253,14 @@ internal fun OndaSteinChoiceOverlay(
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.background(p.pink, RoundedCornerShape(999.dp)).padding(horizontal = 10.dp, vertical = 3.dp)) {
-                        Text("互动剧情分支", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("互动剧情分支", color = Color(0xFFE4E7ED), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                     Text("${ui.steinCountdownSec}s 后自动选择默认分支", color = Color(0xBBFFFFFF), fontSize = 12.sp)
                 }
                 if (steinEdge.questionTitle.isNotBlank() || steinEdge.title.isNotBlank()) {
                     Text(
                         steinEdge.questionTitle.ifBlank { steinEdge.title },
-                        color = Color.White,
+                        color = Color(0xFFE4E7ED),
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -275,7 +275,7 @@ internal fun OndaSteinChoiceOverlay(
                             Modifier.fillMaxWidth()
                                 .let { if (idx == 0) it.focusRequester(ui.steinFirstFocus) else it }
                                 .background(if (cf) p.pink else Color(0x28FFFFFF), RoundedCornerShape(14.dp))
-                                .border(if (cf) 2.dp else 1.dp, if (cf) Color.White else Color(0x33FFFFFF), RoundedCornerShape(14.dp))
+                                .border(if (cf) 2.dp else 1.dp, if (cf) Color(0xFFE4E7ED) else Color(0x33FFFFFF), RoundedCornerShape(14.dp))
                                 .onFocusChanged { cf = it.isFocused }
                                 .focusable()
                                 .onPreviewKeyEvent { ev ->
@@ -290,9 +290,9 @@ internal fun OndaSteinChoiceOverlay(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(choice.option, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(choice.option, color = Color(0xFFE4E7ED), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                             if (choice.isDefault) {
-                                Text("默认", color = if (cf) Color.White else p.pink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("默认", color = if (cf) Color(0xFFE4E7ED) else p.pink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

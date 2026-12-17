@@ -220,9 +220,9 @@ fun OndaPlayerBufferLoader(label: String, speedText: String = "", modifier: Modi
                     cornerRadius = CornerRadius(4f * sx, 4f * sy)
                 )
             }
-            drawEqBar(47f, 24f, bar1, Color.White)
+            drawEqBar(47f, 24f, bar1, Color(0xFFE4E7ED))
             drawEqBar(60f, 30f, bar2, pink)
-            drawEqBar(73f, 22f, bar3, Color.White)
+            drawEqBar(73f, 22f, bar3, Color(0xFFE4E7ED))
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, color = Color(0xF2FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -277,7 +277,7 @@ fun OndaSearchRadarLoader(label: String, modifier: Modifier = Modifier) {
                 rotate(degrees = deg, pivot = Offset(cx, cy)) {
                     val r = 14f * sx
                     drawCircle(color = Color(0x3854D2FF), radius = r, center = Offset(cx, cy))
-                    drawCircle(color = Color.White, radius = r, center = Offset(cx, cy), style = Stroke(width = 4.2f * sx))
+                    drawCircle(color = Color(0xFFE4E7ED), radius = r, center = Offset(cx, cy), style = Stroke(width = 4.2f * sx))
                     drawLine(
                         color = iceBlue,
                         start = Offset(cx + 10f * sx, cy + 10f * sy),
@@ -374,17 +374,17 @@ fun OndaMediaDetailLoader(label: String, modifier: Modifier = Modifier) {
                 drawCircle(pink, radius = 6f * sx, center = Offset(86f * sx, 102f * sy))
                 // White tilted eyes + 'w' mouth
                 rotate(degrees = -12f, pivot = Offset(41f * sx, 60.75f * sy)) {
-                    drawRoundRect(Color.White, Offset(31f * sx, 57f * sy), Size(20f * sx, 7.8f * sy), CornerRadius(1.5f * sx, 1.5f * sy))
+                    drawRoundRect(Color(0xFFE4E7ED), Offset(31f * sx, 57f * sy), Size(20f * sx, 7.8f * sy), CornerRadius(1.5f * sx, 1.5f * sy))
                 }
                 rotate(degrees = 12f, pivot = Offset(79f * sx, 60.75f * sy)) {
-                    drawRoundRect(Color.White, Offset(69f * sx, 57f * sy), Size(20f * sx, 7.8f * sy), CornerRadius(1.5f * sx, 1.5f * sy))
+                    drawRoundRect(Color(0xFFE4E7ED), Offset(69f * sx, 57f * sy), Size(20f * sx, 7.8f * sy), CornerRadius(1.5f * sx, 1.5f * sy))
                 }
                 val mouth = Path().apply {
                     moveTo(49f * sx, 77f * sy)
                     quadraticTo(54.5f * sx, 84f * sy, 60f * sx, 77f * sy)
                     quadraticTo(65.5f * sx, 84f * sy, 71f * sx, 77f * sy)
                 }
-                drawPath(mouth, color = Color.White, style = Stroke(width = 5.2f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(mouth, color = Color(0xFFE4E7ED), style = Stroke(width = 5.2f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
         Text(label, color = Color(0xEBFFFFFF), fontSize = 14.5.sp, fontWeight = FontWeight.Medium)

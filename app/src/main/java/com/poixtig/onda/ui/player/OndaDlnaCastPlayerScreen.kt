@@ -209,7 +209,7 @@ fun OndaDlnaCastPlayerScreen(
                 Box(Modifier.size(7.dp).background(Color(0xFF34D399), CircleShape))
                 Text(
                     "原生投屏中 · ${title.ifBlank { "Onda" }} · 按返回退出",
-                    color = Color.White,
+                    color = Color(0xFFE4E7ED),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -227,8 +227,8 @@ fun OndaDlnaCastPlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (pState.isPlaying) "播放中" else "已暂停", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("${fmtDlnaTime(curPosMs)} / ${fmtDlnaTime(pState.durationMs)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (pState.isPlaying) "播放中" else "已暂停", color = Color(0xFFE4E7ED), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("${fmtDlnaTime(curPosMs)} / ${fmtDlnaTime(pState.durationMs)}", color = Color(0xFFE4E7ED), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Box(Modifier.fillMaxWidth().height(5.dp).background(Color(0x44FFFFFF), RoundedCornerShape(3.dp))) {
                         Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(com.poixtig.onda.ui.theme.LocalOndaPalette.current.accent, RoundedCornerShape(3.dp)))
@@ -245,7 +245,7 @@ fun OndaDlnaCastPlayerScreen(
                     .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(12.dp))
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
-                Text("投屏流播放失败：${pState.errorMsg}", color = Color.White, fontSize = 13.sp)
+                Text("投屏流播放失败：${pState.errorMsg}", color = Color(0xFFE4E7ED), fontSize = 13.sp)
             }
         }
     }

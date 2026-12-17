@@ -155,7 +155,7 @@ internal fun BoxScope.OndaPlayerMenuOverlay(
         ) {
             when (verticalPickerKey) {
                 "sleep" -> {
-                    Text("定时休眠", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("定时休眠", color = Color(0xFFE4E7ED), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     val opts = listOf(0 to "关闭", -1 to "播完本集停播", 15 to "15 分钟后", 30 to "30 分钟后", 60 to "60 分钟后", 90 to "90 分钟后")
                     opts.forEach { (mins, lbl) ->
                         val act = (settings.sleepTimerMinutes == mins)
@@ -167,7 +167,7 @@ internal fun BoxScope.OndaPlayerMenuOverlay(
                     }
                 }
                 "aspect" -> {
-                    Text("画面比例", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("画面比例", color = Color(0xFFE4E7ED), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     AspectMode.values().forEach { mode ->
                         val act = (settings.aspectMode == mode)
                         OndaFocusPill(mode.label, active = act, modifier = Modifier.fillMaxWidth().then(if (act) Modifier.focusRequester(verticalPickerFocus) else Modifier)) {
@@ -178,7 +178,7 @@ internal fun BoxScope.OndaPlayerMenuOverlay(
                     }
                 }
                 "codec" -> {
-                    Text("视频解码偏好", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("视频解码偏好", color = Color(0xFFE4E7ED), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     CodecPref.values().forEach { cp ->
                         val act = (settings.effectiveCodecPref == cp)
                         OndaFocusPill(cp.label, active = act, modifier = Modifier.fillMaxWidth().then(if (act) Modifier.focusRequester(verticalPickerFocus) else Modifier)) {
@@ -189,7 +189,7 @@ internal fun BoxScope.OndaPlayerMenuOverlay(
                     }
                 }
                 "area" -> {
-                    Text("弹幕占屏区域", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("弹幕占屏区域", color = Color(0xFFE4E7ED), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     val areas = listOf(0.25f to "1/4 屏 (顶部)", 0.50f to "半屏 (1/2)", 0.75f to "3/4 屏", 1.0f to "全屏 (100%)")
                     areas.forEach { (ratio, lbl) ->
                         val act = kotlin.math.abs(settings.danmakuAreaRatio - ratio) < 0.08f
@@ -201,7 +201,7 @@ internal fun BoxScope.OndaPlayerMenuOverlay(
                     }
                 }
                 "ai" -> {
-                    Text("弹幕智能云屏蔽", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("弹幕智能云屏蔽", color = Color(0xFFE4E7ED), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     val levels = listOf(0 to "关闭", 2 to "2 级 (宽松)", 4 to "4 级 (适中)", 6 to "6 级 (严格)", 8 to "8 级 (极严)", 10 to "10 级 (最高)")
                     val closest = levels.minByOrNull { kotlin.math.abs(it.first - settings.danmakuAiLevel) }?.first ?: 0
                     levels.forEach { (lv, lbl) ->
@@ -487,7 +487,7 @@ internal fun BoxScope.OndaPlayerMenuOverlay(
                 ) {
                     Text(
                         ui.displayTitleWithPart.ifBlank { "播放控制" },
-                        color = Color.White,
+                        color = Color(0xFFE4E7ED),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,

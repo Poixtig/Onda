@@ -1023,7 +1023,7 @@ fun OndaPlayerScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text(curCard?.title.orEmpty(), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(curCard?.title.orEmpty(), color = Color(0xFFE4E7ED), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (ui.currentPartLabel.isNotBlank()) {
                     Text(ui.currentPartLabel, color = Color(0xF2FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -1112,7 +1112,7 @@ fun OndaPlayerScreen(
                     .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(10.dp))
                     .padding(horizontal = 18.dp, vertical = 8.dp)
             ) {
-                Text(m, color = Color.White, fontSize = 13.sp)
+                Text(m, color = Color(0xFFE4E7ED), fontSize = 13.sp)
             }
         }
     }

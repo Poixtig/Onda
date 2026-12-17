@@ -391,7 +391,7 @@ fun OndaCommentDrawer(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(8.dp).background(p.pink, CircleShape))
                     val totalStr = if (totalCommentCount >= 10_000) "%.1f万".format(totalCommentCount / 10_000f) else if (totalCommentCount > 0) "$totalCommentCount" else if (comments.isNotEmpty()) "${comments.size}" else ""
-                    Text(if (totalStr.isNotBlank()) "评论 ($totalStr)" else "评论", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(if (totalStr.isNotBlank()) "评论 ($totalStr)" else "评论", color = Color(0xFFE4E7ED), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     OndaFocusPill(if (sortMode == 3) "最热" else "最新", active = false) {
@@ -529,7 +529,7 @@ fun OndaCommentDrawer(
                                                         }
                                                     }
                                                 }
-                                                OndaEmoteText(text = c.content.trim(), emotes = c.emotes, color = Color.White, fontSize = 13.sp, lineHeight = 18.5.sp)
+                                                OndaEmoteText(text = c.content.trim(), emotes = c.emotes, color = Color(0xFFE4E7ED), fontSize = 13.sp, lineHeight = 18.5.sp)
                                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                                     val meta = remember(c.ctimeSec, c.location) {
                                                         buildString {
@@ -759,7 +759,7 @@ fun OndaCommentDrawer(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("选择二级评论页码 (共 $totalPages 页)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("选择二级评论页码 (共 $totalPages 页)", color = Color(0xFFE4E7ED), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text("返回取消", color = Color(0x99FFFFFF), fontSize = 12.sp)
                     }
                     var windowAnchor by remember(targetRpid, curPage) { mutableIntStateOf(curPage) }
@@ -866,7 +866,7 @@ fun OndaCommentDrawer(
                         OndaEmoteText(
                             text = rc.content.trim(),
                             emotes = rc.emotes,
-                            color = Color.White,
+                            color = Color(0xFFE4E7ED),
                             fontSize = 14.5.sp,
                             lineHeight = 22.sp
                         )

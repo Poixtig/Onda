@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.29",
-  "versionCode": 95,
+  "versionName": "1.0.30",
+  "versionCode": 96,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.29/Onda-v1.0.29-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.29（投币/收藏弹窗独立焦点隔离、Mini LED 防光晕与收藏夹复合 Key）：\n1. 播放器互动弹窗焦点隔离：将投币（OndaCoinDialog）与收藏夹选择（OndaFavPickerDialog）升级为独立 Dialog 容器并锁定上下焦点边界，防止按方向键焦点漏入底层播放控制栏；\n2. Mini LED 防光晕柔白：将投币/收藏弹窗文本由纯白（#FFFFFF）调整为柔亮灰（#E4E7ED），加深遮罩降低夜间暗光眩光；\n3. 收藏夹列表稳定性：为收藏夹 LazyColumn 补全索引复合 Key，消除重复 ID 崩溃风险。",
-  "notes": "Onda v1.0.29（投币/收藏弹窗独立焦点隔离、Mini LED 防光晕与收藏夹复合 Key）：\n1. 播放器互动弹窗焦点隔离：将投币（OndaCoinDialog）与收藏夹选择（OndaFavPickerDialog）升级为独立 Dialog 容器并锁定上下焦点边界，防止按方向键焦点漏入底层播放控制栏；\n2. Mini LED 防光晕柔白：将投币/收藏弹窗文本由纯白（#FFFFFF）调整为柔亮灰（#E4E7ED），加深遮罩降低夜间暗光眩光；\n3. 收藏夹列表稳定性：为收藏夹 LazyColumn 补全索引复合 Key，消除重复 ID 崩溃风险。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.30/Onda-v1.0.30-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.30（Mini LED 全链路防光晕 100% 收官）：\n1. 全量 UI 柔白统一：将评论抽屉、播放器 HUD/字幕/弹幕瀑布/互动分支、DLNA 投屏页、选集/剧集弹窗、设置菜单、番剧详情页、搜索页、首页卡片与加载动效中的全部实色纯白（#FFFFFF）统一替换为防光晕柔亮灰（#E4E7ED），仅保留玻璃拟态低透明高光边；\n2. 代码洁净度：移除 OndaGlassModifiers 中未使用的 asComposeRenderEffect 导入。",
+  "notes": "Onda v1.0.30（Mini LED 全链路防光晕 100% 收官）：\n1. 全量 UI 柔白统一：将评论抽屉、播放器 HUD/字幕/弹幕瀑布/互动分支、DLNA 投屏页、选集/剧集弹窗、设置菜单、番剧详情页、搜索页、首页卡片与加载动效中的全部实色纯白（#FFFFFF）统一替换为防光晕柔亮灰（#E4E7ED），仅保留玻璃拟态低透明高光边；\n2. 代码洁净度：移除 OndaGlassModifiers 中未使用的 asComposeRenderEffect 导入。"
 }

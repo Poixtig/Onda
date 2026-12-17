@@ -120,7 +120,7 @@ internal fun OndaPlayerSheetOverlays(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("分P选集 (当前 P${curPageIdx + 1}/${pages.size})", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("分P选集 (当前 P${curPageIdx + 1}/${pages.size})", color = Color(0xFFE4E7ED), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     OndaFocusPill("关闭") { ui.pagePickerOpen = false; runCatching { ui.rootFocus.requestFocus() } }
                 }
                 LazyColumn(state = pageListState, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
@@ -132,7 +132,7 @@ internal fun OndaPlayerSheetOverlays(
                             (if (isCur) Modifier.focusRequester(pgFocus) else Modifier)
                                 .fillMaxWidth()
                                 .background(if (f) p.pink else if (isCur) p.accent.copy(alpha = 0.20f) else Color(0xFF1C202B), RoundedCornerShape(10.dp))
-                                .border(1.dp, if (f) Color.White else if (isCur) p.pink else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
+                                .border(1.dp, if (f) Color(0xFFE4E7ED) else if (isCur) p.pink else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
                                 .onFocusChanged { f = it.isFocused }
                                 .focusable()
                                 .onPreviewKeyEvent { ev ->
@@ -149,12 +149,12 @@ internal fun OndaPlayerSheetOverlays(
                         ) {
                             Text(
                                 "P${pg.page}  ${pg.partTitle.ifBlank { "第 ${pg.page} 集" }}",
-                                color = Color.White, fontSize = 13.5.sp, fontWeight = if (isCur || f) FontWeight.Bold else FontWeight.Normal,
+                                color = Color(0xFFE4E7ED), fontSize = 13.5.sp, fontWeight = if (isCur || f) FontWeight.Bold else FontWeight.Normal,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                             )
                             Text(
                                 if (isCur) "播放中" else formatTime(pg.durationSec * 1000L),
-                                color = if (f) Color.White else if (isCur) p.pink else Color(0xAAFFFFFF),
+                                color = if (f) Color(0xFFE4E7ED) else if (isCur) p.pink else Color(0xAAFFFFFF),
                                 fontSize = 12.sp, fontWeight = FontWeight.Medium
                             )
                         }
@@ -194,7 +194,7 @@ internal fun OndaPlayerSheetOverlays(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("合集 · $colTitle (${curEpIdx + 1}/${eps.size})", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text("合集 · $colTitle (${curEpIdx + 1}/${eps.size})", color = Color(0xFFE4E7ED), fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     OndaFocusPill("关闭") { ui.collectionSheetOpen = false; runCatching { ui.rootFocus.requestFocus() } }
                 }
                 LazyColumn(
@@ -218,7 +218,7 @@ internal fun OndaPlayerSheetOverlays(
                             (if (eIdx == curEpIdx) Modifier.focusRequester(colFocus) else Modifier)
                                 .fillMaxWidth()
                                 .background(if (f) p.pink else if (isCur) p.accent.copy(alpha = 0.20f) else Color(0xFF1C202B), RoundedCornerShape(11.dp))
-                                .border(1.2.dp, if (f) Color.White else if (isCur) p.pink else Color(0x22FFFFFF), RoundedCornerShape(11.dp))
+                                .border(1.2.dp, if (f) Color(0xFFE4E7ED) else if (isCur) p.pink else Color(0x22FFFFFF), RoundedCornerShape(11.dp))
                                 .onFocusChanged { f = it.isFocused }
                                 .focusable()
                                 .onPreviewKeyEvent { ev ->
@@ -252,7 +252,7 @@ internal fun OndaPlayerSheetOverlays(
                                     val ds = epCard.durationSec % 60L
                                     Text(
                                         String.format("%02d:%02d", dm, ds),
-                                        color = Color.White,
+                                        color = Color(0xFFE4E7ED),
                                         fontSize = 12.sp,
                                         modifier = Modifier.align(Alignment.BottomEnd)
                                             .padding(4.dp)
@@ -264,7 +264,7 @@ internal fun OndaPlayerSheetOverlays(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     "${eIdx + 1}. ${epCard.title}",
-                                    color = Color.White,
+                                    color = Color(0xFFE4E7ED),
                                     fontSize = 13.5.sp,
                                     lineHeight = 18.sp,
                                     fontWeight = if (isCur || f) FontWeight.Bold else FontWeight.Medium,
@@ -277,7 +277,7 @@ internal fun OndaPlayerSheetOverlays(
                                         Text(vText, color = if (f) Color(0xE6FFFFFF) else Color(0x99FFFFFF), fontSize = 12.sp)
                                     }
                                     if (isCur) {
-                                        Text("播放中", color = if (f) Color.White else p.pink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("播放中", color = if (f) Color(0xFFE4E7ED) else p.pink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -317,7 +317,7 @@ internal fun OndaPlayerSheetOverlays(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("视频章节看点 (${ui.chapters.size})", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("视频章节看点 (${ui.chapters.size})", color = Color(0xFFE4E7ED), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     OndaFocusPill("关闭") { ui.chapterSheetOpen = false; runCatching { ui.rootFocus.requestFocus() } }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
@@ -329,7 +329,7 @@ internal fun OndaPlayerSheetOverlays(
                             (if (isCur) Modifier.focusRequester(chFocus) else Modifier)
                                 .fillMaxWidth()
                                 .background(if (f) p.pink else if (isCur) p.accent.copy(alpha = 0.20f) else Color(0xFF1C202B), RoundedCornerShape(10.dp))
-                                .border(1.dp, if (f) Color.White else if (isCur) p.pink else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
+                                .border(1.dp, if (f) Color(0xFFE4E7ED) else if (isCur) p.pink else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
                                 .onFocusChanged { f = it.isFocused }
                                 .focusable()
                                 .onPreviewKeyEvent { ev ->
@@ -348,8 +348,8 @@ internal fun OndaPlayerSheetOverlays(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(formatTime(ch.fromSec * 1000L), color = if (f) Color.White else Color(0xFF7CE8FF), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                            Text(ch.title, color = Color.White, fontSize = 14.sp, fontWeight = if (isCur || f) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(formatTime(ch.fromSec * 1000L), color = if (f) Color(0xFFE4E7ED) else Color(0xFF7CE8FF), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            Text(ch.title, color = Color(0xFFE4E7ED), fontSize = 14.sp, fontWeight = if (isCur || f) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -388,7 +388,7 @@ internal fun OndaPlayerSheetOverlays(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("B 站官方 AI 视频解读", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("B 站官方 AI 视频解读", color = Color(0xFFE4E7ED), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     OndaFocusPill("关闭", modifier = Modifier.focusRequester(aiCloseFocus)) { ui.aiSummaryOpen = false; runCatching { ui.rootFocus.requestFocus() } }
                 }
                 when {
@@ -429,7 +429,7 @@ internal fun OndaPlayerSheetOverlays(
                                 Row(
                                     (if (idx == 0 && sum.summary.isBlank()) Modifier.focusRequester(aiContentFocus) else Modifier).fillMaxWidth()
                                         .background(if (f) p.pink else Color(0xFF1C202B), RoundedCornerShape(10.dp))
-                                        .border(1.dp, if (f) Color.White else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
+                                        .border(1.dp, if (f) Color(0xFFE4E7ED) else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
                                         .onFocusChanged { f = it.isFocused }
                                         .focusable()
                                         .onPreviewKeyEvent { ev ->
@@ -448,8 +448,8 @@ internal fun OndaPlayerSheetOverlays(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    Text(formatTime(pt.timestampSec * 1000L), color = if (f) Color.White else Color(0xFF7CE8FF), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                    Text(pt.content, color = Color.White, fontSize = 13.5.sp, lineHeight = 19.sp, modifier = Modifier.weight(1f))
+                                    Text(formatTime(pt.timestampSec * 1000L), color = if (f) Color(0xFFE4E7ED) else Color(0xFF7CE8FF), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(pt.content, color = Color(0xFFE4E7ED), fontSize = 13.5.sp, lineHeight = 19.sp, modifier = Modifier.weight(1f))
                                 }
                             }
                         }
