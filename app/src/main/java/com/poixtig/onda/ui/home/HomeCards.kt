@@ -61,9 +61,9 @@ internal fun HomeVideoCard(card: BiliVideoCard, modifier: Modifier = Modifier, o
     var okDownTime by remember { mutableLongStateOf(0L) }
     var okLongFired by remember { mutableStateOf(false) }
     var longPressJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val scale by animateFloatAsState(if (focused) 1.04f else 1f, spring(0.75f, Spring.StiffnessMediumLow), label = "hv_sc")
-    val cardBg by animateColorAsState(if (focused) p.surfaceElevated else p.surface, tween(140), label = "hv_bg")
-    val cardBorder by animateColorAsState(if (focused) p.pink else p.border, tween(140), label = "hv_bd")
+    val scale by animateFloatAsState(if (focused) 1.045f else 1f, spring(0.86f, 620f), label = "hv_sc")
+    val cardBg = if (focused) p.surfaceElevated else p.surface
+    val cardBorder by animateColorAsState(if (focused) p.pink else p.border, tween(110, easing = FastOutSlowInEasing), label = "hv_bd")
     val imgReq = remember(card.coverUrl) {
         ImageRequest.Builder(ctx).data(card.coverUrl).size(384, 216).bitmapConfig(Bitmap.Config.RGB_565).crossfade(false).build()
     }
@@ -71,7 +71,7 @@ internal fun HomeVideoCard(card: BiliVideoCard, modifier: Modifier = Modifier, o
         modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .background(cardBg, RoundedCornerShape(12.dp))
-            .border(if (focused) 2.2.dp else 1.dp, cardBorder, RoundedCornerShape(12.dp))
+            .border(2.dp, cardBorder, RoundedCornerShape(12.dp))
             .onFocusChanged {
                 focused = it.isFocused
                 if (!it.isFocused) {

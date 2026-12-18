@@ -1,6 +1,7 @@
 package com.poixtig.onda.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,6 +27,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -54,8 +57,8 @@ internal fun BoxScope.OndaPlayerBottomSeekBar(
     val p = LocalOndaPalette.current
     AnimatedVisibility(
         visible = ui.seekBarVisible && ui.seekPreviewMs < 0L && !ui.pausedBarVisible && !ui.menuDrawerOpen && !ui.detailSheetOpen,
-        enter = fadeIn() + slideInVertically { it / 2 },
-        exit = fadeOut() + slideOutVertically { it / 2 },
+        enter = fadeIn(tween(160, easing = FastOutSlowInEasing)) + slideInVertically(tween(160, easing = FastOutSlowInEasing)) { it / 4 },
+        exit = fadeOut(tween(120, easing = FastOutSlowInEasing)) + slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { it / 4 },
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
     ) {
         val dur = durationMs.coerceAtLeast(1L)
@@ -73,17 +76,34 @@ internal fun BoxScope.OndaPlayerBottomSeekBar(
                 Spacer(Modifier.width(12.dp))
                 Text("${formatTime(dispMs)} / ${formatTime(dur)}", color = Color(0xFFE4E7ED), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
-            Box(Modifier.fillMaxWidth().height(12.dp), contentAlignment = Alignment.CenterStart) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(12.dp), contentAlignment = Alignment.CenterStart) {
+                val trackPx = constraints.maxWidth.toFloat()
                 Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x40FFFFFF))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(bufRatio).background(Color(0x66FFFFFF)))
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(playRatio).background(p.pink))
+                    Box(
+                        Modifier.fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = bufRatio
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
+                            .background(Color(0x66FFFFFF))
+                    )
+                    Box(
+                        Modifier.fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = playRatio
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
+                            .background(p.pink)
+                    )
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (playRatio > 0.005f) Spacer(Modifier.weight(playRatio))
-                    Box(Modifier.size(12.dp).background(Color(0xFFE4E7ED), CircleShape).border(2.5.dp, p.pink, CircleShape))
-                    val rem = (1f - playRatio).coerceAtLeast(0.001f)
-                    Spacer(Modifier.weight(rem))
-                }
+                Box(
+                    Modifier.size(12.dp)
+                        .graphicsLayer {
+                            translationX = (playRatio * trackPx - size.width / 2f).coerceIn(0f, (trackPx - size.width).coerceAtLeast(0f))
+                        }
+                        .background(Color(0xFFE4E7ED), CircleShape)
+                        .border(2.5.dp, p.pink, CircleShape)
+                )
             }
         }
     }

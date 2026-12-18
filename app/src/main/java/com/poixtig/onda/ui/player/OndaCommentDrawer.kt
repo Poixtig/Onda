@@ -483,11 +483,6 @@ fun OndaCommentDrawer(
                                     )
                                     Column(
                                         Modifier.fillMaxWidth()
-                                            .animateItem(
-                                                fadeInSpec = tween(140),
-                                                placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                                fadeOutSpec = tween(100)
-                                            )
                                             .graphicsLayer { scaleX = focusScale; scaleY = focusScale }
                                             .focusRequester(rootReq)
                                             .let { if (idx == 0) it.focusRequester(firstFocus) else it }
@@ -588,11 +583,6 @@ fun OndaCommentDrawer(
                                     )
                                     Row(
                                         Modifier.fillMaxWidth()
-                                            .animateItem(
-                                                fadeInSpec = tween(140),
-                                                placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                                fadeOutSpec = tween(100)
-                                            )
                                             .padding(start = 24.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.Top
@@ -669,11 +659,6 @@ fun OndaCommentDrawer(
                                     val triggerReq = remember(row.parentRpid) { pageTriggerFocusMap.getOrPut(row.parentRpid) { FocusRequester() } }
                                     Row(
                                         Modifier.fillMaxWidth()
-                                            .animateItem(
-                                                fadeInSpec = tween(140),
-                                                placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                                fadeOutSpec = tween(100)
-                                            )
                                             .padding(start = 34.dp, top = 2.dp, bottom = 2.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically

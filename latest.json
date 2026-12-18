@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.31",
-  "versionCode": 97,
+  "versionName": "1.0.32",
+  "versionCode": 98,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.31/Onda-v1.0.31-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.31（交叉自查 7 项隐患修复）：\n1. 修复 WebMask 防挡弹幕蒙版 4 条正则误含退格符（\\x08→\\b），恢复 SVG 属性解析；\n2. 修复 OndaApp.enforceCacheQuota 绕过 Coil 直接删除 onda_img_cache 导致的索引损坏风险；\n3. 收紧 isExpiredHttpError() 正则匹配，消除报错含 403/410 数字的误刷新；\n4. 播放器错误回调的链接刷新与 MP4 兜底补充 bvid/cid 一致性与前台状态校验，杜绝切集竞态覆盖；\n5. OndaLanLogServer 增补局域网/回环 IP 白名单、8 并发连接上限及完整 HTML 转义；\n6. OndaDlnaCastReceiver.stop() 改为同步关闭 Socket 并释放 MulticastLock，消除 shutdown 竞态；\n7. OndaPlayerHost.togglePlayPause() 补充后台静音保护。",
-  "notes": "Onda v1.0.31（交叉自查 7 项隐患修复）：\n1. 修复 WebMask 防挡弹幕蒙版 4 条正则误含退格符（\\x08→\\b），恢复 SVG 属性解析；\n2. 修复 OndaApp.enforceCacheQuota 绕过 Coil 直接删除 onda_img_cache 导致的索引损坏风险；\n3. 收紧 isExpiredHttpError() 正则匹配，消除报错含 403/410 数字的误刷新；\n4. 播放器错误回调的链接刷新与 MP4 兜底补充 bvid/cid 一致性与前台状态校验，杜绝切集竞态覆盖；\n5. OndaLanLogServer 增补局域网/回环 IP 白名单、8 并发连接上限及完整 HTML 转义；\n6. OndaDlnaCastReceiver.stop() 改为同步关闭 Socket 并释放 MulticastLock，消除 shutdown 竞态；\n7. OndaPlayerHost.togglePlayPause() 补充后台静音保护。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.32/Onda-v1.0.32-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.32（丝滑度与微手感精修）：\n1. 进度条零重排：OndaPlayerBottomSeekBar 改为 graphicsLayer 缩放/平移，消除拖动与刷新时的 Measure/Layout 抖动；\n2. 评论抽屉与菜单稳帧：移除评论行 .animateItem() 位移弹簧，菜单与进度条动效收紧至进 160ms/出 120ms；\n3. 自适应短按快进退：按视频时长动态缩放短按步长（<5m:2s / 5-30m:5s / 30m-2h:10s / >2h:15s）；\n4. 首页卡片轻量化：固定 2dp 焦点边框、移除背景色渐变动画，为热门列表数据类补齐 @Immutable；\n5. 连播与焦点精修：skipOpEd 统一走 advanceOnVideoEnded 修复多 P 跳集；三连蓄力缩短至 1.16s；浮层关闭改用 withFrameNanos 恢复焦点。",
+  "notes": "Onda v1.0.32（丝滑度与微手感精修）：\n1. 进度条零重排：OndaPlayerBottomSeekBar 改为 graphicsLayer 缩放/平移，消除拖动与刷新时的 Measure/Layout 抖动；\n2. 评论抽屉与菜单稳帧：移除评论行 .animateItem() 位移弹簧，菜单与进度条动效收紧至进 160ms/出 120ms；\n3. 自适应短按快进退：按视频时长动态缩放短按步长（<5m:2s / 5-30m:5s / 30m-2h:10s / >2h:15s）；\n4. 首页卡片轻量化：固定 2dp 焦点边框、移除背景色渐变动画，为热门列表数据类补齐 @Immutable；\n5. 连播与焦点精修：skipOpEd 统一走 advanceOnVideoEnded 修复多 P 跳集；三连蓄力缩短至 1.16s；浮层关闭改用 withFrameNanos 恢复焦点。"
 }

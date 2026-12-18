@@ -374,4 +374,12 @@ class OndaCoreUnitTest {
         assertFalse(OndaCdnHealthTracker.isExpiredHttpError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED offset=2410"))
         assertFalse(OndaCdnHealthTracker.isExpiredHttpError("status 4030 custom error"))
     }
+
+    @Test
+    fun shortSeekStepScalesWithVideoDuration() {
+        assertEquals(2_000L, com.poixtig.onda.ui.player.OndaPlayerUiState.shortSeekStepMs(3L * 60_000L))
+        assertEquals(5_000L, com.poixtig.onda.ui.player.OndaPlayerUiState.shortSeekStepMs(12L * 60_000L))
+        assertEquals(10_000L, com.poixtig.onda.ui.player.OndaPlayerUiState.shortSeekStepMs(60L * 60_000L))
+        assertEquals(15_000L, com.poixtig.onda.ui.player.OndaPlayerUiState.shortSeekStepMs(150L * 60_000L))
+    }
 }

@@ -783,10 +783,11 @@ fun OndaPlayerScreen(
                     ui.skippedOpThisEp = true
                     playerHost.seekTo(ui.opEndMs)
                     ui.showToast("已自动跳过片头")
-                } else if (!ui.skippedEdThisEp && ui.edStartMs > 10_000L && posNow >= ui.edStartMs && ui.currentIdx + 1 < ui.queue.size) {
+                } else if (!ui.skippedEdThisEp && ui.edStartMs > 10_000L && posNow >= ui.edStartMs &&
+                    (ui.activeEpIdx + 1 < (ui.detail?.pages?.size ?: 0) || ui.currentIdx + 1 < ui.queue.size)) {
                     ui.skippedEdThisEp = true
-                    ui.showToast("已自动跳过片尾，即将播放下一集")
-                    ui.currentIdx++
+                    ui.showToast("已自动跳过片尾，即将连播下一集")
+                    advanceOnVideoEnded(ui = ui, settings = curSettings, fromUpSpace = fromUpSpace)
                 }
             }
             if (curSettings.subtitleEnabled && ui.subtitleCues.isNotEmpty()) {

@@ -3,6 +3,8 @@ import com.poixtig.onda.data.api.*
 
 import android.view.KeyEvent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -128,8 +130,8 @@ internal fun BoxScope.OndaPlayerMenuOverlay(
     // Vertical Apple tvOS Frosted-Glass Drawer for 3+ choice items inside "更多"
     AnimatedVisibility(
         visible = ui.menuDrawerOpen && verticalPickerKey.isNotEmpty(),
-        enter = fadeIn() + slideInHorizontally { it / 2 },
-        exit = fadeOut() + slideOutHorizontally { it / 2 },
+        enter = fadeIn(tween(160, easing = FastOutSlowInEasing)) + slideInHorizontally(tween(160, easing = FastOutSlowInEasing)) { it / 6 },
+        exit = fadeOut(tween(120, easing = FastOutSlowInEasing)) + slideOutHorizontally(tween(120, easing = FastOutSlowInEasing)) { it / 6 },
         modifier = Modifier
             .align(Alignment.CenterEnd)
             .width(300.dp)

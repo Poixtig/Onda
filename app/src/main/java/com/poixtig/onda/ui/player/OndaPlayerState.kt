@@ -242,7 +242,7 @@ class OndaPlayerUiState(
             cur
         }
 
-        val tappedMs = clampSeekMs(baseMs + dir * 1_000L, dur)
+        val tappedMs = clampSeekMs(baseMs + dir * shortSeekStepMs(dur), dur)
         playerHost.setScrubbingMode(true)
         seekFloatMs = tappedMs.toDouble()
         seekPreviewMs = tappedMs
@@ -314,5 +314,14 @@ class OndaPlayerUiState(
         seekPreviewMs = -1L
         seekBarVisible = false
         playerHost.setScrubbingMode(false)
+    }
+
+    companion object {
+        fun shortSeekStepMs(durationMs: Long): Long = when {
+            durationMs < 5L * 60_000L -> 2_000L
+            durationMs < 30L * 60_000L -> 5_000L
+            durationMs < 120L * 60_000L -> 10_000L
+            else -> 15_000L
+        }
     }
 }

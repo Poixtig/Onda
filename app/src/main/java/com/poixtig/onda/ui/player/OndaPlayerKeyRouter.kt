@@ -10,6 +10,7 @@ import com.poixtig.onda.data.prefs.OndaSettings
 import com.poixtig.onda.data.prefs.UpBingeMode
 import com.poixtig.onda.player.OndaPlayerHost
 import com.poixtig.onda.player.OndaPlayerState
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -179,44 +180,44 @@ internal fun handleOndaPlayerKeyEvent(
             ui.favDialogOpen -> { ui.favDialogOpen = false; return true }
             ui.steinChoiceOverlayOpen -> {
                 ui.steinChoiceOverlayOpen = false
-                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
                 return true
             }
             ui.pagePickerOpen -> {
                 ui.pagePickerOpen = false
-                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
                 return true
             }
             ui.collectionSheetOpen -> {
                 ui.collectionSheetOpen = false
-                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
                 return true
             }
             ui.chapterSheetOpen -> {
                 ui.chapterSheetOpen = false
-                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
                 return true
             }
             ui.aiSummaryOpen -> {
                 ui.aiSummaryOpen = false
-                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
                 return true
             }
             ui.commentDrawerOpen -> return false // handled by OndaCommentDrawer itself
             ui.detailSheetOpen -> {
                 ui.detailSheetOpen = false
-                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
                 return true
             }
             ui.menuDrawerOpen -> {
                 ui.menuDrawerOpen = false
-                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
                 return true
             }
             ui.pausedBarVisible -> {
                 ui.pausedBarVisible = false
                 if (!playerState.isPlaying) playerHost.exoPlayer.playWhenReady = true
-                scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+                scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
                 return true
             }
         }
@@ -244,9 +245,9 @@ internal fun handleOndaPlayerKeyEvent(
                 ui.okConsumedAsLongPress = false
                 ui.okHoldJob?.cancel()
                 ui.okHoldJob = scope.launch {
-                    delay(320L)
+                    delay(260L)
                     ui.okConsumedAsLongPress = true
-                    val steps = 26
+                    val steps = 20
                     for (i in 1..steps) {
                         ui.tripleChargeProgress = i.toFloat() / steps.toFloat()
                         delay(45L)
@@ -391,7 +392,7 @@ internal fun handleOndaPlayerKeyEvent(
             ui.coinDialogOpen = false
             ui.favDialogOpen = false
         } else {
-            scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
+            scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
         }
         return true
     }

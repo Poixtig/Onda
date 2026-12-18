@@ -1,5 +1,8 @@
 package com.poixtig.onda.data.api
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class BiliVideoCard(
     val bvid: String,
     val aid: Long = 0L,
@@ -23,6 +26,7 @@ data class BiliVideoCard(
     val likeCount: Long = 0L
 )
 
+@Immutable
 data class BiliPageEpisode(
     val cid: Long,
     val page: Int,
@@ -128,11 +132,13 @@ data class BiliFavFolder(
     val mediaCount: Int
 )
 
+@Immutable
 data class BiliCommentEmote(
     val url: String,
     val size: Int = 1
 )
 
+@Immutable
 data class BiliCommentItem(
     val rpid: Long,
     val uname: String,
@@ -148,6 +154,7 @@ data class BiliCommentItem(
 
 data class BiliPgcFilterGroup(val field: String, val name: String, val options: List<BiliPgcFilterOption>)
 
+@Immutable
 data class BiliPgcSearchItem(
     val seasonId: Long,
     val title: String,
