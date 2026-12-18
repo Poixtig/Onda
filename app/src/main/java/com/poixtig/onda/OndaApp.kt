@@ -87,7 +87,10 @@ class OndaApp : Application(), ImageLoaderFactory {
     }
 
     private fun isManagedCacheFile(f: java.io.File): Boolean =
-        f.isFile && !f.name.startsWith("journal") && !f.name.startsWith("onda-update-")
+        f.isFile &&
+            !f.name.startsWith("journal") &&
+            !f.name.startsWith("onda-update-") &&
+            !f.absolutePath.contains("${java.io.File.separator}onda_img_cache${java.io.File.separator}")
 
     fun getCacheSizeBytes(): Long = runCatching {
         cacheDir.walkTopDown().filter { isManagedCacheFile(it) }.sumOf { it.length() }

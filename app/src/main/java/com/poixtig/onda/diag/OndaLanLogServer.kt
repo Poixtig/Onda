@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.Inet4Address
@@ -25,11 +26,22 @@ class OndaLanLogServer {
         val ss = runCatching { ServerSocket(0) }.getOrNull() ?: return null
         serverSocket = ss
         val port = ss.localPort
+        val connPermits = Semaphore(8)
         job = scope.launch(Dispatchers.IO) {
             while (isActive && !ss.isClosed) {
                 val client = runCatching { ss.accept() }.getOrNull() ?: break
+                val peer = client.inetAddress
+                if (peer == null || (!peer.isLoopbackAddress && !peer.isSiteLocalAddress)) {
+                    runCatching { client.close() }
+                    continue
+                }
+                if (!connPermits.tryAcquire()) {
+                    runCatching { client.close() }
+                    continue
+                }
                 launch(Dispatchers.IO) {
-                    runCatching {
+                    try {
+                      runCatching {
                         client.use { sock ->
                             sock.soTimeout = 5000
                             val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
@@ -52,7 +64,7 @@ class OndaLanLogServer {
                                 }
                                 else -> {
                                     val report = OndaDiagnostics.buildReport()
-                                    val escaped = report.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                                    val escaped = report.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
                                     val html = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Onda 诊断报告</title><style>body{font-family:monospace;background:#121418;color:#e6edf3;padding:16px}a{display:inline-block;padding:8px 14px;background:#fb7299;color:#fff;text-decoration:none;border-radius:8px;margin-bottom:12px}pre{white-space:pre-wrap;word-break:break-all;font-size:12px;line-height:1.5}</style></head><body><a href='/download'>下载 .txt 诊断报告</a><pre>$escaped</pre></body></html>"
                                     Triple("text/html; charset=utf-8", "", html.toByteArray(Charsets.UTF_8))
                                 }
@@ -63,6 +75,9 @@ class OndaLanLogServer {
                             out.write(bodyBytes)
                             out.flush()
                         }
+                      }
+                    } finally {
+                        connPermits.release()
                     }
                 }
             }

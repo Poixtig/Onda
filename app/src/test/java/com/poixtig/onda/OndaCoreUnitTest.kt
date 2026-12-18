@@ -364,4 +364,14 @@ class OndaCoreUnitTest {
         assertTrue(qoe.contains("starts=2"))
         assertTrue(qoe.contains("avgTtff=350ms"))
     }
+
+    @Test
+    fun expiredHttpErrorMatcherRejectsCoincidentalNumbers() {
+        assertTrue(OndaCdnHealthTracker.isExpiredHttpError("ERROR_CODE_IO_BAD_HTTP_STATUS | InvalidResponseCodeException: Response code: 403"))
+        assertTrue(OndaCdnHealthTracker.isExpiredHttpError("HTTP 410 Gone"))
+        assertTrue(OndaCdnHealthTracker.isExpiredHttpError("Response code: 416"))
+        assertFalse(OndaCdnHealthTracker.isExpiredHttpError("bitrate=1403kbps timeout"))
+        assertFalse(OndaCdnHealthTracker.isExpiredHttpError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED offset=2410"))
+        assertFalse(OndaCdnHealthTracker.isExpiredHttpError("status 4030 custom error"))
+    }
 }

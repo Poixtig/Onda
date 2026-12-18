@@ -141,31 +141,34 @@ fun OndaPlayerScreen(
                     val targetCid = ui.detail?.pages?.getOrNull(ui.activeEpIdx)?.cid ?: ui.detail?.cid ?: cCardRefresh.cid
                     if (targetCid > 0L) {
                         ui.showToast("播放链接已过期，正在无感刷新...")
+                        val reqBvid = cCardRefresh.bvid
                         scope.launch {
                             val fresh = if (cCardRefresh.isPgc && cCardRefresh.epId > 0L) {
                                 app.apiClient.fetchPgcPlayBundle(cCardRefresh.epId, targetCid, settings.qualityPref, settings.effectiveCodecPref)
                             } else {
-                                app.apiClient.fetchPlayBundle(cCardRefresh.bvid, targetCid, settings.qualityPref, settings.effectiveCodecPref, fetchResume = false)
+                                app.apiClient.fetchPlayBundle(reqBvid, targetCid, settings.qualityPref, settings.effectiveCodecPref, fetchResume = false)
                             }.getOrNull()
-                            if (fresh != null && fresh.streams.isNotEmpty() && host.isAppForeground && !isBackgrounded) {
+                            val curCid = ui.detail?.pages?.getOrNull(ui.activeEpIdx)?.cid ?: ui.detail?.cid ?: ui.curCard?.cid
+                            if (ui.curCard?.bvid != reqBvid || curCid != targetCid || !host.isAppForeground || isBackgrounded) return@launch
+                            if (fresh != null && fresh.streams.isNotEmpty()) {
                                 ui.streams = fresh.streams
                                 val nextIdx = host.pickBestStreamIndex(fresh.streams, settings.qualityPref)
                                 ui.activeStreamIdx = nextIdx
                                 ui.activeBackupIdx = 0
                                 host.playStream(fresh.streams[nextIdx], resumeAt, settings.playbackSpeed, 0, useAltCodec = ui.triedAltCodec, forceStandardAudio = ui.triedAacAudioFallback)
-                            } else if (canTryBackupCdn) {
+                            } else if (curOpt != null && ui.activeBackupIdx < maxBackupErr) {
                                 ui.activeBackupIdx++
-                                host.playStream(curOpt!!, resumeAt, settings.playbackSpeed, ui.activeBackupIdx, useAltCodec = ui.triedAltCodec, forceStandardAudio = ui.triedAacAudioFallback)
+                                host.playStream(curOpt, resumeAt, settings.playbackSpeed, ui.activeBackupIdx, useAltCodec = ui.triedAltCodec, forceStandardAudio = ui.triedAacAudioFallback)
                             }
                         }
                         return@errCb
                     }
                 }
-                if (!isDecodeErr && canTryBackupCdn) {
+                if (!isDecodeErr && canTryBackupCdn && curOpt != null) {
                     ui.activeBackupIdx++
                     ui.showToast("切换健康备用线路重试中...")
-                    if (ui.curCard?.isLive == true) host.playLiveStream(curOpt!!, ui.activeBackupIdx)
-                    else host.playStream(curOpt!!, host.exoPlayer.currentPosition, settings.playbackSpeed, ui.activeBackupIdx, useAltCodec = ui.triedAltCodec, forceStandardAudio = ui.triedAacAudioFallback)
+                    if (ui.curCard?.isLive == true) host.playLiveStream(curOpt, ui.activeBackupIdx)
+                    else host.playStream(curOpt, host.exoPlayer.currentPosition, settings.playbackSpeed, ui.activeBackupIdx, useAltCodec = ui.triedAltCodec, forceStandardAudio = ui.triedAacAudioFallback)
                 } else if (curOpt != null && !ui.triedAltCodec && curOpt.altVideoUrl.isNotBlank()) {
                     ui.triedAltCodec = true
                     ui.activeBackupIdx = 0
@@ -175,11 +178,11 @@ fun OndaPlayerScreen(
                     ui.triedAacAudioFallback = true
                     ui.showToast("切换标准 AAC 音轨保画质重试中...")
                     host.playStream(curOpt, host.exoPlayer.currentPosition, settings.playbackSpeed, 0, useAltCodec = ui.triedAltCodec, forceStandardAudio = true)
-                } else if (canTryBackupCdn) {
+                } else if (canTryBackupCdn && curOpt != null) {
                     ui.activeBackupIdx++
                     ui.showToast("切换备用线路重试中...")
-                    if (ui.curCard?.isLive == true) host.playLiveStream(curOpt!!, ui.activeBackupIdx)
-                    else host.playStream(curOpt!!, host.exoPlayer.currentPosition, settings.playbackSpeed, ui.activeBackupIdx, useAltCodec = false, forceStandardAudio = ui.triedAacAudioFallback)
+                    if (ui.curCard?.isLive == true) host.playLiveStream(curOpt, ui.activeBackupIdx)
+                    else host.playStream(curOpt, host.exoPlayer.currentPosition, settings.playbackSpeed, ui.activeBackupIdx, useAltCodec = false, forceStandardAudio = ui.triedAacAudioFallback)
                 } else if (ui.streams.indices.any { it > ui.activeStreamIdx && !ui.streams[it].isLocked }) {
                     val nextPlayable = ui.streams.indices.first { it > ui.activeStreamIdx && !ui.streams[it].isLocked }
                     ui.activeBackupIdx = 0
@@ -194,8 +197,11 @@ fun OndaPlayerScreen(
                     val cCard = ui.curCard
                     val cid = ui.detail?.pages?.getOrNull(ui.activeEpIdx)?.cid ?: ui.detail?.cid ?: cCard?.cid ?: 0L
                     if (cCard != null && cid > 0L) {
+                        val reqBvid = cCard.bvid
                         scope.launch {
-                            val durl = app.apiClient.fetchPlayDurlFallback(cCard.bvid, cid)
+                            val durl = app.apiClient.fetchPlayDurlFallback(reqBvid, cid)
+                            val curCid = ui.detail?.pages?.getOrNull(ui.activeEpIdx)?.cid ?: ui.detail?.cid ?: ui.curCard?.cid
+                            if (ui.curCard?.bvid != reqBvid || curCid != cid || !host.isAppForeground || isBackgrounded) return@launch
                             if (durl != null) {
                                 ui.showToast("已切换至兼容 MP4 线路")
                                 host.playStream(durl, host.exoPlayer.currentPosition, settings.playbackSpeed, 0)

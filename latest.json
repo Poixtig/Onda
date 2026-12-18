@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.30",
-  "versionCode": 96,
+  "versionName": "1.0.31",
+  "versionCode": 97,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.30/Onda-v1.0.30-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.30（Mini LED 全链路防光晕 100% 收官）：\n1. 全量 UI 柔白统一：将评论抽屉、播放器 HUD/字幕/弹幕瀑布/互动分支、DLNA 投屏页、选集/剧集弹窗、设置菜单、番剧详情页、搜索页、首页卡片与加载动效中的全部实色纯白（#FFFFFF）统一替换为防光晕柔亮灰（#E4E7ED），仅保留玻璃拟态低透明高光边；\n2. 代码洁净度：移除 OndaGlassModifiers 中未使用的 asComposeRenderEffect 导入。",
-  "notes": "Onda v1.0.30（Mini LED 全链路防光晕 100% 收官）：\n1. 全量 UI 柔白统一：将评论抽屉、播放器 HUD/字幕/弹幕瀑布/互动分支、DLNA 投屏页、选集/剧集弹窗、设置菜单、番剧详情页、搜索页、首页卡片与加载动效中的全部实色纯白（#FFFFFF）统一替换为防光晕柔亮灰（#E4E7ED），仅保留玻璃拟态低透明高光边；\n2. 代码洁净度：移除 OndaGlassModifiers 中未使用的 asComposeRenderEffect 导入。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.31/Onda-v1.0.31-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.31（交叉自查 7 项隐患修复）：\n1. 修复 WebMask 防挡弹幕蒙版 4 条正则误含退格符（\\x08→\\b），恢复 SVG 属性解析；\n2. 修复 OndaApp.enforceCacheQuota 绕过 Coil 直接删除 onda_img_cache 导致的索引损坏风险；\n3. 收紧 isExpiredHttpError() 正则匹配，消除报错含 403/410 数字的误刷新；\n4. 播放器错误回调的链接刷新与 MP4 兜底补充 bvid/cid 一致性与前台状态校验，杜绝切集竞态覆盖；\n5. OndaLanLogServer 增补局域网/回环 IP 白名单、8 并发连接上限及完整 HTML 转义；\n6. OndaDlnaCastReceiver.stop() 改为同步关闭 Socket 并释放 MulticastLock，消除 shutdown 竞态；\n7. OndaPlayerHost.togglePlayPause() 补充后台静音保护。",
+  "notes": "Onda v1.0.31（交叉自查 7 项隐患修复）：\n1. 修复 WebMask 防挡弹幕蒙版 4 条正则误含退格符（\\x08→\\b），恢复 SVG 属性解析；\n2. 修复 OndaApp.enforceCacheQuota 绕过 Coil 直接删除 onda_img_cache 导致的索引损坏风险；\n3. 收紧 isExpiredHttpError() 正则匹配，消除报错含 403/410 数字的误刷新；\n4. 播放器错误回调的链接刷新与 MP4 兜底补充 bvid/cid 一致性与前台状态校验，杜绝切集竞态覆盖；\n5. OndaLanLogServer 增补局域网/回环 IP 白名单、8 并发连接上限及完整 HTML 转义；\n6. OndaDlnaCastReceiver.stop() 改为同步关闭 Socket 并释放 MulticastLock，消除 shutdown 竞态；\n7. OndaPlayerHost.togglePlayPause() 补充后台静音保护。"
 }

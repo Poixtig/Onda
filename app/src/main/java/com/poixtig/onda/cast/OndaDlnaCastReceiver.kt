@@ -132,15 +132,17 @@ class OndaDlnaCastReceiver(
             val ml = multicastLock; multicastLock = null
             val prevPort = boundPort
             boundPort = 0
+            runCatching { ms?.close() }
+            runCatching { ss?.close() }
+            runCatching { if (ml?.isHeld == true) ml.release() }
             runCatching {
-                ioPool.execute {
-                    runCatching { sendSsdpNotify("ssdp:byebye", prevPort) }
-                    runCatching { ms?.close() }
-                    runCatching { ss?.close() }
-                    runCatching { if (ml?.isHeld == true) ml.release() }
-                    OndaDiagnostics.log("DLNA", "Stopped")
+                if (!ioPool.isShutdown) {
+                    ioPool.execute {
+                        runCatching { sendSsdpNotify("ssdp:byebye", prevPort) }
+                    }
                 }
             }
+            OndaDiagnostics.log("DLNA", "Stopped")
         }
     }
 

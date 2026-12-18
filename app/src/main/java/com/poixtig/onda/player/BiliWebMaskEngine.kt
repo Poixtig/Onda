@@ -94,13 +94,13 @@ class BiliWebMaskSession(
     private val lastVideoRect = RectF()
 
     private val viewBoxRegex = Regex("""viewBox="0\s+0\s+([0-9.]+)\s+([0-9.]+)"""")
-    private val widthRegex = Regex("""<svg[^>]*width="([0-9.]+)"""")
-    private val heightRegex = Regex("""<svg[^>]*height="([0-9.]+)"""")
+    private val widthRegex = Regex("""<svg[^>]*\bwidth="([0-9.]+)"""")
+    private val heightRegex = Regex("""<svg[^>]*\bheight="([0-9.]+)"""")
     private val translateRegex = Regex("""translate\(\s*([-0-9.]+)\s*,\s*([-0-9.]+)\s*\)""")
     private val scaleRegex = Regex("""scale\(\s*([-0-9.]+)\s*,\s*([-0-9.]+)\s*\)""")
     private val pathTagRegex = Regex("""<path\s+([^>]+)/?>""")
-    private val dAttrRegex = Regex("""d="([^"]+)"""")
-    private val fillAttrRegex = Regex("""fill="([^"]+)"""")
+    private val dAttrRegex = Regex("""\bd="([^"]+)"""")
+    private val fillAttrRegex = Regex("""\bfill="([^"]+)"""")
 
     suspend fun initIndex(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
