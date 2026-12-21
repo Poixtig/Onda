@@ -39,8 +39,11 @@ import com.poixtig.onda.OndaApp
 import com.poixtig.onda.diag.OndaDiagnostics
 import com.poixtig.onda.ui.theme.LocalOndaPalette
 import com.poixtig.onda.update.OndaUpdateInfo
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Unified Onda Update Dialog: theme-adaptive (Sky Blue in Light Mode, Sakura Pink in Dark Mode),
@@ -66,7 +69,7 @@ fun OndaUpdateDialog(
 
     Dialog(
         onDismissRequest = { if (!isDownloading) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnBackPress = false)
     ) {
         var dialogFocused by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
@@ -80,8 +83,11 @@ fun OndaUpdateDialog(
             Modifier.fillMaxSize().background(Color(0xB805060A))
                 .onFocusChanged { dialogFocused = it.hasFocus }
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK && !isDownloading) {
-                        onDismiss(); true
+                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
+                        if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && !isDownloading) {
+                            onDismiss()
+                        }
+                        true
                     } else false
                 },
             contentAlignment = Alignment.Center
@@ -203,6 +209,7 @@ fun OndaDiagnosticsDialog(
     var showExportModal by remember { mutableStateOf(false) }
 
     val allLines = remember(refreshTick) { OndaDiagnostics.recentLines().reversed() }
+    val qoeSummary = remember(allLines) { OndaDiagnostics.computeQoeSummary(allLines) }
     val filteredLines = remember(allLines, filterMode) {
         when (filterMode) {
             1 -> allLines.filter { it.contains(" ERR ") || it.contains("Error", true) || it.contains("Fail", true) || it.contains("[Crash]") }
@@ -218,7 +225,7 @@ fun OndaDiagnosticsDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnBackPress = false)
     ) {
         var dialogFocused by remember { mutableStateOf(false) }
         LaunchedEffect(showExportModal) {
@@ -234,8 +241,11 @@ fun OndaDiagnosticsDialog(
             Modifier.fillMaxSize().background(p.background)
                 .onFocusChanged { dialogFocused = it.hasFocus }
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK && !showExportModal) {
-                        onDismiss(); true
+                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK && !showExportModal) {
+                        if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) {
+                            onDismiss()
+                        }
+                        true
                     } else false
                 }
         ) {
@@ -253,7 +263,7 @@ fun OndaDiagnosticsDialog(
                         OndaLittleTvLogo(size = 28.dp, tint = p.accent)
                         Column {
                             Text("诊断日志中心", color = p.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            Text("共 ${allLines.size} 条运行记录 · ${OndaDiagnostics.computeQoeSummary(allLines)}", color = p.textSecondary, fontSize = 12.sp)
+                            Text("共 ${allLines.size} 条运行记录 · $qoeSummary", color = p.textSecondary, fontSize = 12.sp)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -292,7 +302,7 @@ fun OndaDiagnosticsDialog(
                             Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            itemsIndexed(filteredLines) { _, line ->
+                            itemsIndexed(filteredLines, key = { i, line -> "${filterMode}_${i}_${line.hashCode()}" }) { _, line ->
                                 val isWarnOrErr = line.contains(" ERR ") || line.contains("Error", true) || line.contains("[Crash]") || line.startsWith("VersionCode=")
                                 var focused by remember { mutableStateOf(false) }
                                 Box(
@@ -326,9 +336,11 @@ fun OndaDiagnosticsDialog(
                 OndaLogExportModal(
                     app = app,
                     onExportLocal = {
-                        OndaDiagnostics.exportToLocalFile(ctx)
-                            .onSuccess { onToast("已导出本地报告：${it.name}") }
-                            .onFailure { onToast("导出失败：${it.message}") }
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) { OndaDiagnostics.exportToLocalFile(ctx) }
+                            res.onSuccess { onToast("已导出本地报告：${it.name}") }
+                                .onFailure { onToast("导出失败：${it.message}") }
+                        }
                     },
                     onDismiss = { showExportModal = false }
                 )
@@ -360,9 +372,17 @@ private fun OndaLogExportModal(
     LaunchedEffect(genTick) {
         generating = true
         delay(120)
-        val u = app.lanLogServer.start(scope)
-        lanUrl = u
-        qrBmp = u?.let { runCatching { generateQrBitmap(it, 320) }.getOrNull() }
+        val result = withContext(Dispatchers.IO) {
+            val u = app.lanLogServer.start(scope)
+            val qr = u?.let { runCatching { generateQrBitmap(it, 320) }.getOrNull() }
+            u to qr
+        }
+        if (!isActive) {
+            app.lanLogServer.stop()
+            return@LaunchedEffect
+        }
+        lanUrl = result.first
+        qrBmp = result.second
         generating = false
         repeat(12) {
             delay(30)
@@ -375,8 +395,11 @@ private fun OndaLogExportModal(
         Modifier.fillMaxSize().background(Color(0xB805060A))
             .onFocusChanged { modalFocused = it.hasFocus }
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                    onDismiss(); true
+                if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) {
+                        onDismiss()
+                    }
+                    true
                 } else false
             },
         contentAlignment = Alignment.Center
@@ -401,9 +424,9 @@ private fun OndaLogExportModal(
                 contentAlignment = Alignment.Center
             ) {
                 when {
-                    generating -> OndaInlineWaveLoader("正在生成...")
+                    generating -> OndaInlineWaveLoader("正在生成...", textColor = Color(0xFF161B22))
                     qrBmp != null -> Image(qrBmp!!, contentDescription = "Onda LAN Log QR", modifier = Modifier.fillMaxSize())
-                    else -> Text("未检测到局域网 IP", color = p.warning, fontSize = 13.sp)
+                    else -> Text("未检测到局域网 IP", color = Color(0xFFB45309), fontSize = 13.sp)
                 }
             }
 
@@ -411,10 +434,26 @@ private fun OndaLogExportModal(
                 Text(lanUrl!!, color = p.accentText, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
             }
 
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OndaFocusPill("导出本地 .txt", active = false, modifier = Modifier.weight(1f), onClick = onExportLocal)
+            Row(
+                Modifier.fillMaxWidth().focusProperties {
+                    up = FocusRequester.Cancel
+                    down = FocusRequester.Cancel
+                },
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OndaFocusPill(
+                    "导出本地 .txt",
+                    active = false,
+                    modifier = Modifier.weight(1f).focusProperties { left = FocusRequester.Cancel },
+                    onClick = onExportLocal
+                )
                 OndaFocusPill("重新生成", active = false, modifier = Modifier.weight(1f)) { genTick++ }
-                OndaFocusPill("关闭", active = true, modifier = Modifier.weight(1f).focusRequester(closeFocus), onClick = onDismiss)
+                OndaFocusPill(
+                    "关闭",
+                    active = true,
+                    modifier = Modifier.weight(1f).focusRequester(closeFocus).focusProperties { right = FocusRequester.Cancel },
+                    onClick = onDismiss
+                )
             }
         }
     }

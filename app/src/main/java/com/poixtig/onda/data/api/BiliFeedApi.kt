@@ -114,13 +114,7 @@ internal fun parseRegionRankArray(arr: JSONArray): List<BiliVideoCard> {
             rawPic.startsWith("http://") -> rawPic.replaceFirst("http://", "https://")
             else -> rawPic
         }
-        val title = o.optString("title")
-            .replace(Regex("<[^>]+>"), "")
-            .replace("&amp;", "&")
-            .replace("&quot;", "\u0022")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .trim()
+        val title = BiliApiClient.cleanHtmlText(o.optString("title"))
         out.add(BiliVideoCard(
             bvid = bvid,
             aid = aid,
@@ -216,13 +210,7 @@ internal fun parseDynamicFeedItems(items: JSONArray): List<BiliVideoCard> {
             rawCover.startsWith("http://") -> rawCover.replaceFirst("http://", "https://")
             else -> rawCover
         }
-        val title = archive.optString("title")
-            .replace(Regex("<[^>]+>"), "")
-            .replace("&amp;", "&")
-            .replace("&quot;", "\u0022")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .trim()
+        val title = BiliApiClient.cleanHtmlText(archive.optString("title"))
         val durParts = archive.optString("duration_text").split(":").mapNotNull { it.toLongOrNull() }
         val durSec = when (durParts.size) {
             2 -> durParts[0] * 60L + durParts[1]

@@ -2,6 +2,8 @@ package com.poixtig.onda.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.content.FileProvider
 import com.poixtig.onda.BuildConfig
 import com.poixtig.onda.data.prefs.OndaUpdateChannel
@@ -13,22 +15,25 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.Response
-import java.io.IOException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class OndaUpdateInfo(
     val versionCode: Int,
@@ -37,7 +42,8 @@ data class OndaUpdateInfo(
     val apkUrl: String,
     val sourceLabel: String,
     val winnerPrefix: String = "",
-    val isBeta: Boolean = false
+    val isBeta: Boolean = false,
+    val sha256: String = ""
 )
 
 private suspend fun Call.awaitCancellable(): Response = suspendCancellableCoroutine { cont ->
@@ -54,6 +60,11 @@ private suspend fun Call.awaitCancellable(): Response = suspendCancellableCorout
 
 object OndaUpdater {
     private const val RAW_BASE = "https://raw.githubusercontent.com/Poixtig/Onda/main/"
+    private const val MAX_MANIFEST_BYTES = 256 * 1024
+    private const val MAX_APK_BYTES = 120L * 1024L * 1024L
+    private const val MIN_APK_BYTES = 512L * 1024L
+    private val SAFE_VERSION_REGEX = Regex("[^a-zA-Z0-9._-]")
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
     private val MIRROR_PREFIXES = listOf(
         "gh-proxy.org" to "https://gh-proxy.org/",
         "hk.gh-proxy.org" to "https://hk.gh-proxy.org/",
@@ -74,6 +85,39 @@ object OndaUpdater {
     @Volatile
     private var lastFastPrefix: String = "https://gh-proxy.org/"
 
+    internal fun isTrustedApkUrl(apkUrl: String): Boolean =
+        apkUrl.endsWith(".apk") && (
+            apkUrl.startsWith("https://github.com/Poixtig/Onda/releases/download/") ||
+                apkUrl.startsWith("https://objects.githubusercontent.com/")
+            )
+
+    private fun bytesToHex(bytes: ByteArray): String {
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
+    }
+
+    private fun readBoundedText(resp: Response, maxBytes: Int): String {
+        val body = resp.body ?: error("empty body")
+        val cl = body.contentLength()
+        if (cl > maxBytes) error("manifest too large ($cl bytes)")
+        val buf = ByteArray(4096)
+        val out = java.io.ByteArrayOutputStream()
+        body.byteStream().use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                if (out.size() + n > maxBytes) error("manifest too large")
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name()).trim()
+    }
+
     private suspend fun raceManifest(
         quick: OkHttpClient,
         manifestFile: String,
@@ -89,20 +133,19 @@ object OndaUpdater {
             add(Triple("Fastly jsDelivr", "https://fastly.jsdelivr.net/gh/Poixtig/Onda@main/$manifestFile", ""))
         }
 
-        val wonOnce = java.util.concurrent.atomic.AtomicBoolean(false)
         val ch = Channel<Result<OndaUpdateInfo>>(candidates.size)
         for ((idx, cand) in candidates.withIndex()) {
             val (label, url, prefix) = cand
             launch(Dispatchers.IO) {
                 if (idx >= 4) delay(1_200L)
-                val res = runCatching {
+                val res = try {
                     val req = Request.Builder().url(url).get()
                         .header("User-Agent", "Onda/${BuildConfig.VERSION_NAME}")
                         .header("Cache-Control", "no-cache")
                         .build()
                     quick.newCall(req).awaitCancellable().use { resp ->
                         if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                        val bodyText = resp.body?.string().orEmpty().trim()
+                        val bodyText = readBoundedText(resp, MAX_MANIFEST_BYTES)
                         if (!bodyText.startsWith("{")) error("non-JSON response")
                         val obj = JSONObject(bodyText)
                         val code = obj.optInt("versionCode", 0)
@@ -112,36 +155,51 @@ object OndaUpdater {
                             .ifBlank { obj.optString("notes") }
                             .ifBlank { "包含体验优化与问题修复" }
                         val apkUrl = obj.optString("apkUrl").ifBlank { obj.optString("downloadUrl") }.trim()
-                        val isTrustedApk = apkUrl.endsWith(".apk") && (
-                            apkUrl.startsWith("https://github.com/Poixtig/Onda/releases/download/") ||
-                                apkUrl.startsWith("https://objects.githubusercontent.com/")
-                            )
-                        if (!isTrustedApk) error("untrusted apkUrl")
-                        if (wonOnce.compareAndSet(false, true)) {
-                            if (prefix.isNotEmpty()) lastFastPrefix = prefix
-                            OndaDiagnostics.log(
-                                "Update",
-                                "File=$manifestFile Winner=$label remote=$ver($code) local=${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})"
-                            )
-                        }
+                        if (!isTrustedApkUrl(apkUrl)) error("untrusted apkUrl")
+                        val sha256 = obj.optString("sha256").trim().lowercase(Locale.ROOT)
                         val displayVer = if (isBeta && !ver.contains("beta", true)) "$ver (Beta)" else ver
-                        OndaUpdateInfo(code, displayVer, notes, apkUrl, label, prefix, isBeta)
+                        Result.success(OndaUpdateInfo(code, displayVer, notes, apkUrl, label, prefix, isBeta, sha256))
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Result.failure(e)
                 }
                 ch.trySend(res)
             }
         }
+        var best: OndaUpdateInfo? = null
         var lastErr: Throwable = IllegalStateException("所有更新镜像均不可用")
-        repeat(candidates.size) {
-            val r = ch.receive()
+        var remaining = candidates.size
+        // Wait for first success, then allow a brief grace window if versionCode <= local so a stale CDN cannot mask newer updates.
+        while (remaining > 0) {
+            val r = if (best == null) {
+                ch.receive()
+            } else {
+                val graceMs = if (best.versionCode > BuildConfig.VERSION_CODE) 250L else 1_800L
+                withTimeoutOrNull(graceMs) { ch.receive() } ?: break
+            }
+            remaining--
             if (r.isSuccess) {
-                coroutineContext.cancelChildren()
-                return@coroutineScope r
+                val info = r.getOrNull() ?: continue
+                if (best == null || info.versionCode > best.versionCode) {
+                    best = info
+                    if (info.winnerPrefix.isNotEmpty()) lastFastPrefix = info.winnerPrefix
+                }
             } else {
                 lastErr = r.exceptionOrNull() ?: lastErr
             }
         }
-        Result.failure(lastErr)
+        coroutineContext.cancelChildren()
+        if (best != null) {
+            OndaDiagnostics.log(
+                "Update",
+                "File=$manifestFile Winner=${best.sourceLabel} remote=${best.versionName}(${best.versionCode}) local=${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})"
+            )
+            Result.success(best)
+        } else {
+            Result.failure(lastErr)
+        }
     }
 
     /** Dual-channel parallel race: Stable checks latest.json; Beta checks both beta.json & latest.json picking highest versionCode. */
@@ -186,7 +244,7 @@ object OndaUpdater {
             launch(Dispatchers.IO) {
                 if (idx >= 4) delay(900L)
                 val url = if (prefix.isEmpty()) canonicalApkUrl else "$prefix$canonicalApkUrl"
-                val ok = runCatching {
+                val ok = try {
                     val req = Request.Builder().url(url).get()
                         .header("Range", "bytes=0-0")
                         .header("User-Agent", "Onda/${BuildConfig.VERSION_NAME}")
@@ -199,9 +257,13 @@ object OndaUpdater {
                         val totalFromRange = resp.header("Content-Range")
                             ?.substringAfterLast("/")?.toLongOrNull() ?: -1L
                         val len = resp.body?.contentLength() ?: -1L
-                        totalFromRange > 500_000L || (resp.code == 206 && len == 1L) || len > 500_000L
+                        totalFromRange > MIN_APK_BYTES || len > MIN_APK_BYTES
                     }
-                }.getOrDefault(false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    false
+                }
                 if (ok) OndaDiagnostics.log("Update", "APK probe winner candidate=$label")
                 ch.trySend(if (ok) prefix else null)
             }
@@ -216,12 +278,18 @@ object OndaUpdater {
         null
     }
 
+    internal fun updatesDir(context: Context): File =
+        File(context.cacheDir, "updates").also { if (!it.exists()) it.mkdirs() }
+
     suspend fun downloadApk(
         context: Context,
         httpClient: OkHttpClient,
         info: OndaUpdateInfo,
         onProgress: (Int) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
+        if (!isTrustedApkUrl(info.apkUrl)) {
+            return@withContext Result.failure(IllegalArgumentException("不受信任的安装包地址"))
+        }
         val fastestPrefix = probeFastestPrefix(httpClient, info.apkUrl)
         val orderedPrefixes = LinkedHashSet<String>().apply {
             fastestPrefix?.let { add(it) }
@@ -236,21 +304,23 @@ object OndaUpdater {
             .callTimeout(0, TimeUnit.SECONDS)
             .build()
 
-        val safeName = info.versionName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val partFile = File(context.cacheDir, "onda-update-$safeName.apk.part")
-        val outFile = File(context.cacheDir, "onda-update-$safeName.apk")
+        val dir = updatesDir(context)
+        val safeName = info.versionName.replace(SAFE_VERSION_REGEX, "_")
+        val partFile = File(dir, "onda-update-$safeName.apk.part")
+        val outFile = File(dir, "onda-update-$safeName.apk")
 
         var lastErr: Throwable = IllegalStateException("下载失败")
         for (prefix in orderedPrefixes) {
             partFile.delete()
             val url = if (prefix.isEmpty()) info.apkUrl else "$prefix${info.apkUrl}"
-            val r = runCatching {
+            val r = try {
                 OndaDiagnostics.log("Update", "Downloading via ${prefix.ifBlank { "direct" }}")
                 val req = Request.Builder().url(url).get()
                     .header("User-Agent", "Onda/${BuildConfig.VERSION_NAME}")
                     .header("Cache-Control", "no-cache")
                     .build()
-                dlClient.newCall(req).execute().use { resp ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                dlClient.newCall(req).awaitCancellable().use { resp ->
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     val ct = resp.header("Content-Type").orEmpty()
                     if (ct.contains("text/html", true) || ct.contains("text/plain", true)) {
@@ -258,6 +328,7 @@ object OndaUpdater {
                     }
                     val body = resp.body ?: error("empty body")
                     val total = body.contentLength()
+                    if (total > MAX_APK_BYTES) error("安装包体积超限 ($total bytes)")
                     var headerChecked = false
                     val headerBytes = ByteArray(2)
                     var headerFill = 0
@@ -269,7 +340,8 @@ object OndaUpdater {
                             while (true) {
                                 currentCoroutineContext().ensureActive()
                                 val n = input.read(buf)
-                                if (n <= 0) break
+                                if (n < 0) break
+                                if (n == 0) continue
                                 if (!headerChecked) {
                                     val need = minOf(2 - headerFill, n)
                                     System.arraycopy(buf, 0, headerBytes, headerFill, need)
@@ -281,8 +353,10 @@ object OndaUpdater {
                                         headerChecked = true
                                     }
                                 }
-                                output.write(buf, 0, n)
                                 read += n
+                                if (read > MAX_APK_BYTES) error("安装包体积超限")
+                                digest.update(buf, 0, n)
+                                output.write(buf, 0, n)
                                 if (total > 0L) {
                                     val pct = ((read * 100L) / total).toInt().coerceIn(0, 99)
                                     if (pct != lastPct) { lastPct = pct; onProgress(pct) }
@@ -290,38 +364,71 @@ object OndaUpdater {
                             }
                         }
                     }
-                    if (partFile.length() < 500_000L) error("APK 文件不完整")
-                    outFile.delete()
-                    if (partFile.length() < 512L * 1024L) {
+                    val partLen = partFile.length()
+                    if (partLen < MIN_APK_BYTES) {
                         partFile.delete()
-                        error("安装包体积异常 (${partFile.length()} bytes)")
+                        error("安装包体积异常 ($partLen bytes)")
+                    }
+                    if (info.sha256.isNotBlank()) {
+                        val actualSha = bytesToHex(digest.digest())
+                        if (!actualSha.equals(info.sha256, ignoreCase = true)) {
+                            partFile.delete()
+                            error("安装包 SHA-256 校验失败")
+                        }
                     }
                     val pkgInfo = runCatching {
-                        context.packageManager.getPackageArchiveInfo(partFile.absolutePath, 0)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            context.packageManager.getPackageArchiveInfo(
+                                partFile.absolutePath,
+                                PackageManager.PackageInfoFlags.of(0)
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            context.packageManager.getPackageArchiveInfo(partFile.absolutePath, 0)
+                        }
                     }.getOrNull()
-                    if (pkgInfo != null && pkgInfo.packageName != context.packageName) {
+                    if (pkgInfo == null) {
+                        partFile.delete()
+                        error("安装包解析失败，文件可能已损坏")
+                    }
+                    if (pkgInfo.packageName != context.packageName) {
                         partFile.delete()
                         error("安装包签名/包名不匹配 (${pkgInfo.packageName})")
                     }
+                    val archiveVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        pkgInfo.longVersionCode
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pkgInfo.versionCode.toLong()
+                    }
+                    if (archiveVersionCode < info.versionCode.toLong()) {
+                        partFile.delete()
+                        error("安装包版本过旧 ($archiveVersionCode < ${info.versionCode})")
+                    }
+                    outFile.delete()
                     if (!partFile.renameTo(outFile)) {
                         partFile.copyTo(outFile, overwrite = true)
                         partFile.delete()
                     }
                     onProgress(100)
-                    outFile
+                    Result.success(outFile)
                 }
+            } catch (e: CancellationException) {
+                partFile.delete()
+                throw e
+            } catch (e: Throwable) {
+                partFile.delete()
+                Result.failure(e)
             }
             if (r.isSuccess) return@withContext r
-            val ex = r.exceptionOrNull()
-            if (ex is CancellationException) throw ex
-            lastErr = ex ?: lastErr
+            lastErr = r.exceptionOrNull() ?: lastErr
             OndaDiagnostics.log("Update", "Download fail ${prefix.ifBlank { "direct" }}: ${lastErr.message?.take(60)}")
         }
         Result.failure(lastErr)
     }
 
     fun launchInstaller(context: Context, apkFile: File): Boolean {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()
         ) {
             runCatching {
@@ -330,6 +437,8 @@ object OndaUpdater {
                     android.net.Uri.parse("package:${context.packageName}")
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(permIntent)
+            }.onFailure {
+                OndaDiagnostics.log("Update", "Unknown-source settings launch failed: ${it.message}")
             }
             OndaDiagnostics.log("Update", "Guided user to grant REQUEST_INSTALL_PACKAGES")
             return false

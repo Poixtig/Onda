@@ -18,18 +18,21 @@ import androidx.tv.material3.Text
 import coil.request.ImageRequest
 import com.poixtig.onda.data.api.BiliVideoshotInfo
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val ClockTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 
 @Composable
 internal fun OndaPlayerClockCapsule(modifier: Modifier = Modifier) {
     var timeText by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
-        val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
         while (true) {
-            timeText = fmt.format(java.util.Date())
-            delay(15_000L)
+            timeText = LocalTime.now().format(ClockTimeFormatter)
+            val nowMs = System.currentTimeMillis()
+            val delayMs = (60_000L - (nowMs % 60_000L) + 100L).coerceIn(1_000L, 60_100L)
+            delay(delayMs)
         }
     }
     if (timeText.isNotBlank()) {
@@ -50,6 +53,7 @@ internal fun OndaVideoshotPreviewBox(
     posMs: Long,
     durationMs: Long
 ) {
+    if (info.images.isEmpty() || info.imgXLen <= 0 || info.imgYLen <= 0) return
     val ctx = LocalContext.current
     val perSheet = (info.imgXLen * info.imgYLen).coerceAtLeast(1)
     val sec = (posMs / 1000L).toInt().coerceAtLeast(0)

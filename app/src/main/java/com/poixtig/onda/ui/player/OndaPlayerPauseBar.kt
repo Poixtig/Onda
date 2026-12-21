@@ -21,6 +21,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -36,6 +38,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.poixtig.onda.OndaApp
 import com.poixtig.onda.data.api.BiliVideoCard
+import com.poixtig.onda.data.api.fetchLivePlayBundle
 import com.poixtig.onda.data.prefs.OndaSettings
 import com.poixtig.onda.player.OndaPlayerHost
 import com.poixtig.onda.player.OndaPlayerState
@@ -54,6 +57,7 @@ internal fun BoxScope.OndaPlayerPauseBar(
     settings: OndaSettings,
     playerHost: OndaPlayerHost,
     playerState: OndaPlayerState,
+    fromUpSpace: Boolean,
     scope: CoroutineScope,
     onOpenUpSpace: (Long, String, String) -> Unit,
     onExit: (OndaExitTarget) -> Unit
@@ -105,8 +109,15 @@ internal fun BoxScope.OndaPlayerPauseBar(
             val ratio = (ui.currentPosMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(formatTime(ui.currentPosMs), color = Color(0xFFE4E7ED), fontSize = 12.sp)
-                Box(Modifier.weight(1f).height(5.dp).background(Color(0x44FFFFFF), RoundedCornerShape(3.dp))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(ratio).background(p.pink, RoundedCornerShape(3.dp)))
+                Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x44FFFFFF))) {
+                    Box(
+                        Modifier.fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = ratio
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
+                            .background(p.pink, RoundedCornerShape(3.dp))
+                    )
                     if (ui.chapters.isNotEmpty() && dur > 1_000L) {
                         ui.chapters.forEach { ch ->
                             val f = ((ch.fromSec * 1000f) / dur.toFloat()).coerceIn(0.01f, 0.99f)
@@ -130,7 +141,7 @@ internal fun BoxScope.OndaPlayerPauseBar(
                 item {
                     OndaFocusPill(if (playerState.isPlaying) "收起" else "继续播放", active = true, modifier = Modifier.focusRequester(ui.pauseFirstFocus)) {
                         ui.pausedBarVisible = false
-                        playerHost.exoPlayer.playWhenReady = true
+                        playerHost.setPlaying(true)
                         scope.launch { delay(30); runCatching { ui.rootFocus.requestFocus() } }
                     }
                 }
@@ -155,11 +166,27 @@ internal fun BoxScope.OndaPlayerPauseBar(
                     }
                     item {
                         OndaFocusPill("刷新直播") {
-                            val opt = ui.streams.getOrNull(ui.activeStreamIdx)
-                            if (opt != null) {
+                            val roomId = curCard?.liveRoomId ?: 0L
+                            if (roomId > 0L) {
                                 ui.pausedBarVisible = false
-                                playerHost.playLiveStream(opt, ui.activeBackupIdx)
                                 ui.showToast("正在重新拉取直播流...")
+                                scope.launch {
+                                    app.apiClient.fetchLivePlayBundle(roomId, settings.qualityPref)
+                                        .onSuccess { fresh ->
+                                            if (ui.curCard?.liveRoomId == roomId && fresh.isNotEmpty()) {
+                                                ui.streams = fresh
+                                                ui.activeStreamIdx = 0
+                                                ui.activeBackupIdx = 0
+                                                playerHost.playLiveStream(fresh[0], 0)
+                                            }
+                                        }
+                                        .onFailure {
+                                            ui.showToast("刷新失败：${it.message}")
+                                            ui.streams.getOrNull(ui.activeStreamIdx)?.let { opt ->
+                                                playerHost.playLiveStream(opt, ui.activeBackupIdx)
+                                            }
+                                        }
+                                }
                             }
                         }
                     }
@@ -208,7 +235,7 @@ internal fun BoxScope.OndaPlayerPauseBar(
                     }
                     item {
                         val rc = ui.detail?.replyCount ?: 0L
-                        val cmLbl = if (rc >= 10_000L) "评论 %.1f万".format(rc / 10_000f) else if (rc > 0L) "评论 $rc" else "评论"
+                        val cmLbl = if (rc >= 10_000L) String.format(java.util.Locale.US, "评论 %.1f万", rc / 10_000f) else if (rc > 0L) "评论 $rc" else "评论"
                         OndaFocusPill(cmLbl) { ui.pausedBarVisible = false; ui.commentDrawerOpen = true }
                     }
                     if (curCard?.isPgc != true && curCard?.bvid?.isNotBlank() == true) {
@@ -220,9 +247,16 @@ internal fun BoxScope.OndaPlayerPauseBar(
                                 }
                                 ui.pausedBarVisible = false
                                 val disSet = app.preferences.settings.value.dislikedBvids.toHashSet() + bv
-                                val nextPlayable = findNextNonDislikedIndex(ui.queue, ui.currentIdx, disSet)
+                                val nextPlayable = if (fromUpSpace && settings.upBingeMode == com.poixtig.onda.data.prefs.UpBingeMode.ASCENDING) {
+                                    ((ui.currentIdx - 1) downTo 0).firstOrNull {
+                                        val b = ui.queue[it].bvid; b.isBlank() || b !in disSet
+                                    } ?: -1
+                                } else {
+                                    findNextNonDislikedIndex(ui.queue, ui.currentIdx, disSet)
+                                }
                                 if (nextPlayable >= 0) {
                                     ui.showToast("已标记不感兴趣，已切换下一条")
+                                    ui.activeEpIdx = 0
                                     ui.currentIdx = nextPlayable
                                 } else {
                                     ui.showToast("已标记不感兴趣")
@@ -238,14 +272,21 @@ internal fun BoxScope.OndaPlayerPauseBar(
             }
 
             // SmartTube-style Up-Next / Related Suggestions horizontal 16:9 rail
-            val upNextList: List<BiliVideoCard> = remember(ui.queue, ui.currentIdx, ui.detail?.ugcSeasonEpisodes, ui.relatedVideos) {
+            val dislikedSet = settings.dislikedBvids.toHashSet()
+            val upNextList: List<BiliVideoCard> = remember(ui.queue, ui.currentIdx, ui.detail?.ugcSeasonEpisodes, ui.relatedVideos, dislikedSet) {
                 val tail = if (ui.currentIdx + 1 < ui.queue.size) {
-                    ui.queue.subList(ui.currentIdx + 1, (ui.currentIdx + 11).coerceAtMost(ui.queue.size))
+                    ui.queue.subList(ui.currentIdx + 1, ui.queue.size)
+                        .filter { it.bvid.isBlank() || it.bvid !in dislikedSet }
+                        .take(10)
                 } else emptyList()
                 when {
                     tail.isNotEmpty() -> tail
-                    !ui.detail?.ugcSeasonEpisodes.isNullOrEmpty() -> ui.detail!!.ugcSeasonEpisodes.take(10)
-                    else -> ui.relatedVideos.take(10)
+                    !ui.detail?.ugcSeasonEpisodes.isNullOrEmpty() -> ui.detail!!.ugcSeasonEpisodes
+                        .filter { it.bvid.isBlank() || it.bvid !in dislikedSet }
+                        .take(10)
+                    else -> ui.relatedVideos
+                        .filter { it.bvid.isBlank() || it.bvid !in dislikedSet }
+                        .take(10)
                 }
             }
             if (!isLiveNow && upNextList.isNotEmpty()) {
@@ -255,7 +296,7 @@ internal fun BoxScope.OndaPlayerPauseBar(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(upNextList.size, key = { i -> "upnext_${upNextList[i].bvid}_$i" }) { uIdx ->
+                        items(upNextList.size, key = { i -> "upnext_${upNextList[i].bvid}_${upNextList[i].cid}_$i" }) { uIdx ->
                             val uCard = upNextList[uIdx]
                             var uf by remember { mutableStateOf(false) }
                             val uReq = remember(uCard.coverUrl) {
@@ -266,14 +307,14 @@ internal fun BoxScope.OndaPlayerPauseBar(
                                     .onFocusChanged { uf = it.isFocused }
                                     .focusable()
                                     .onPreviewKeyEvent { ev ->
-                                        if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
-                                            val existIdx = ui.queue.indexOfFirst { it.bvid == uCard.bvid }
+                                        if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                                            val existIdx = if (uCard.bvid.isNotBlank()) ui.queue.indexOfFirst { it.bvid == uCard.bvid } else -1
                                             ui.pausedBarVisible = false
                                             if (existIdx >= 0) {
                                                 ui.activeEpIdx = 0
                                                 ui.currentIdx = existIdx
                                             } else {
-                                                ui.queue = listOf(uCard) + upNextList.filter { it.bvid != uCard.bvid }
+                                                ui.queue = listOf(uCard) + upNextList.filter { uCard.bvid.isBlank() || it.bvid != uCard.bvid }
                                                 ui.activeEpIdx = 0
                                                 ui.currentIdx = 0
                                             }

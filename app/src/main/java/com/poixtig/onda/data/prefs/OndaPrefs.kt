@@ -141,26 +141,54 @@ data class PgcWatchProgress(val epId: Long, val epIdx: Int, val progressRatio: F
 
 class OndaPreferences(context: Context) {
     private val sp = context.getSharedPreferences("onda_prefs_v1", Context.MODE_PRIVATE)
+    private val updateLock = Any()
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<OndaSettings> = _settings.asStateFlow()
 
+    private fun readStringList(key: String, maxItems: Int): List<String> {
+        val raw = sp.getString(key, "").orEmpty().trim()
+        if (raw.isEmpty()) return emptyList()
+        if (raw.startsWith("[")) {
+            val parsed = runCatching {
+                val arr = org.json.JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i)
+                        if (s.isNotBlank()) add(s)
+                    }
+                }
+            }.getOrNull()
+            if (parsed != null) return parsed.distinct().take(maxItems)
+        }
+        return raw.split("|").filter { it.isNotBlank() }.distinct().take(maxItems)
+    }
+
+    private fun encodeStringList(items: List<String>, maxItems: Int): String {
+        val arr = org.json.JSONArray()
+        items.distinct().take(maxItems).forEach { if (it.isNotBlank()) arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun Float.safeClamp(min: Float, max: Float, fallback: Float): Float =
+        if (isFinite()) coerceIn(min, max) else fallback
+
     private fun load(): OndaSettings = OndaSettings(
-        themeMode = runCatching { ThemeMode.valueOf(sp.getString("themeMode", ThemeMode.LIGHT.name)!!) }.getOrDefault(ThemeMode.LIGHT),
-        liquidGlassMode = runCatching { LiquidGlassMode.valueOf(sp.getString("liquidGlassMode", LiquidGlassMode.BALANCED.name)!!) }.getOrDefault(LiquidGlassMode.BALANCED),
-        dnsMode = runCatching { DnsMode.valueOf(sp.getString("dnsMode", DnsMode.IPV4_FIRST.name)!!) }.getOrDefault(DnsMode.IPV4_FIRST),
-        qualityPref = runCatching { QualityPref.valueOf(sp.getString("qualityPref", QualityPref.AUTO.name)!!) }.getOrDefault(QualityPref.AUTO),
-        codecPref = runCatching { CodecPref.valueOf(sp.getString("codecPref", CodecPref.AUTO.name)!!) }.getOrDefault(CodecPref.AUTO),
-        aspectMode = runCatching { AspectMode.valueOf(sp.getString("aspectMode", AspectMode.FIT.name)!!) }.getOrDefault(AspectMode.FIT),
+        themeMode = runCatching { ThemeMode.valueOf(sp.getString("themeMode", ThemeMode.LIGHT.name) ?: ThemeMode.LIGHT.name) }.getOrDefault(ThemeMode.LIGHT),
+        liquidGlassMode = runCatching { LiquidGlassMode.valueOf(sp.getString("liquidGlassMode", LiquidGlassMode.BALANCED.name) ?: LiquidGlassMode.BALANCED.name) }.getOrDefault(LiquidGlassMode.BALANCED),
+        dnsMode = runCatching { DnsMode.valueOf(sp.getString("dnsMode", DnsMode.IPV4_FIRST.name) ?: DnsMode.IPV4_FIRST.name) }.getOrDefault(DnsMode.IPV4_FIRST),
+        qualityPref = runCatching { QualityPref.valueOf(sp.getString("qualityPref", QualityPref.AUTO.name) ?: QualityPref.AUTO.name) }.getOrDefault(QualityPref.AUTO),
+        codecPref = runCatching { CodecPref.valueOf(sp.getString("codecPref", CodecPref.AUTO.name) ?: CodecPref.AUTO.name) }.getOrDefault(CodecPref.AUTO),
+        aspectMode = runCatching { AspectMode.valueOf(sp.getString("aspectMode", AspectMode.FIT.name) ?: AspectMode.FIT.name) }.getOrDefault(AspectMode.FIT),
         forceH264 = sp.getBoolean("forceH264", false),
-        playbackSpeed = sp.getFloat("playbackSpeed", 1.0f),
+        playbackSpeed = sp.getFloat("playbackSpeed", 1.0f).safeClamp(0.5f, 3.0f, 1.0f),
         autoPlayNext = sp.getBoolean("autoPlayNext", true),
         skipOpEd = sp.getBoolean("skipOpEd", true),
         danmakuEnabled = sp.getBoolean("danmakuEnabled", true),
-        danmakuOpacity = sp.getFloat("danmakuOpacity", 0.85f),
+        danmakuOpacity = sp.getFloat("danmakuOpacity", 0.85f).safeClamp(0.2f, 1.0f, 0.85f),
         danmakuDedupMerge = sp.getBoolean("danmakuDedupMerge", true),
         danmakuBlockColor = sp.getBoolean("danmakuBlockColor", false),
         danmakuAiLevel = sp.getInt("danmakuAiLevel", 3).coerceIn(0, 10),
-        danmakuAreaRatio = sp.getFloat("danmakuAreaRatio", 0.50f).coerceIn(0.25f, 1.0f),
+        danmakuAreaRatio = sp.getFloat("danmakuAreaRatio", 0.50f).safeClamp(0.25f, 1.0f, 0.50f),
         danmakuAntiBlock = sp.getBoolean("danmakuAntiBlock", true),
         sessdata = sp.getString("sessdata", "").orEmpty(),
         biliJct = sp.getString("biliJct", "").orEmpty(),
@@ -168,8 +196,8 @@ class OndaPreferences(context: Context) {
         buvid3 = sp.getString("buvid3", "").orEmpty(),
         buvid4 = sp.getString("buvid4", "").orEmpty(),
         nickname = sp.getString("nickname", "").orEmpty(),
-        searchHistory = sp.getString("searchHistory", "").orEmpty().split("|").filter { it.isNotBlank() }.take(8),
-        dislikedBvids = sp.getString("dislikedBvids", "").orEmpty().split("|").filter { it.isNotBlank() }.take(120),
+        searchHistory = readStringList("searchHistory", 10),
+        dislikedBvids = readStringList("dislikedBvids", 120),
         dlnaCastEnabled = sp.getBoolean("dlnaCastEnabled", true),
         subtitleEnabled = sp.getBoolean("subtitleEnabled", true),
         sponsorBlockEnabled = sp.getBoolean("sponsorBlockEnabled", true),
@@ -177,64 +205,89 @@ class OndaPreferences(context: Context) {
         startupAutoPlayRecommend = sp.getBoolean("startupAutoPlayRecommend", true),
         showPlayerStats = sp.getBoolean("showPlayerStats", false),
         reduceMotion = sp.getBoolean("reduceMotion", false),
-        subtitleSizeScale = sp.getFloat("subtitleSizeScale", 1.0f).coerceIn(0.9f, 1.6f),
-        sleepTimerMinutes = sp.getInt("sleepTimerMinutes", 0),
+        subtitleSizeScale = sp.getFloat("subtitleSizeScale", 1.0f).safeClamp(0.9f, 1.6f, 1.0f),
+        sleepTimerMinutes = sp.getInt("sleepTimerMinutes", 0).coerceIn(-1, 240),
         homeGridColumns = sp.getInt("homeGridColumns", 4).coerceIn(3, 4),
         showClockCapsule = sp.getBoolean("showClockCapsule", true),
         cacheLimitTier = CacheLimitTier.fromName(sp.getString("cacheLimitTier", CacheLimitTier.MB_128.name)),
-        upBingeMode = runCatching { UpBingeMode.valueOf(sp.getString("upBingeMode", UpBingeMode.ASCENDING.name)!!) }.getOrDefault(UpBingeMode.ASCENDING), updateChannel = runCatching { OndaUpdateChannel.valueOf(sp.getString("updateChannel", "STABLE")!!) }.getOrDefault(OndaUpdateChannel.STABLE)
+        upBingeMode = runCatching { UpBingeMode.valueOf(sp.getString("upBingeMode", UpBingeMode.ASCENDING.name) ?: UpBingeMode.ASCENDING.name) }.getOrDefault(UpBingeMode.ASCENDING),
+        updateChannel = runCatching { OndaUpdateChannel.valueOf(sp.getString("updateChannel", "STABLE") ?: "STABLE") }.getOrDefault(OndaUpdateChannel.STABLE)
     )
 
     fun update(transform: (OndaSettings) -> OndaSettings) {
-        val next = transform(_settings.value)
-        _settings.value = next
-        sp.edit()
-            .putString("themeMode", next.themeMode.name)
-            .putString("dnsMode", next.dnsMode.name)
-            .putString("qualityPref", next.qualityPref.name)
-            .putString("codecPref", next.codecPref.name)
-            .putString("aspectMode", next.aspectMode.name)
-            .putBoolean("forceH264", next.forceH264)
-            .putFloat("playbackSpeed", next.playbackSpeed)
-            .putBoolean("autoPlayNext", next.autoPlayNext)
-            .putBoolean("skipOpEd", next.skipOpEd)
-            .putBoolean("danmakuEnabled", next.danmakuEnabled)
-            .putFloat("danmakuOpacity", next.danmakuOpacity)
-            .putBoolean("danmakuDedupMerge", next.danmakuDedupMerge)
-            .putBoolean("danmakuBlockColor", next.danmakuBlockColor)
-            .putInt("danmakuAiLevel", next.danmakuAiLevel)
-            .putFloat("danmakuAreaRatio", next.danmakuAreaRatio)
-            .putBoolean("danmakuAntiBlock", next.danmakuAntiBlock)
-            .putString("sessdata", next.sessdata)
-            .putString("biliJct", next.biliJct)
-            .putString("dedeUserId", next.dedeUserId)
-            .putString("buvid3", next.buvid3)
-            .putString("buvid4", next.buvid4)
-            .putString("nickname", next.nickname)
-            .putString("searchHistory", next.searchHistory.distinct().take(8).joinToString("|"))
-            .putString("dislikedBvids", next.dislikedBvids.distinct().take(120).joinToString("|"))
-            .putBoolean("dlnaCastEnabled", next.dlnaCastEnabled)
-            .putBoolean("subtitleEnabled", next.subtitleEnabled)
-            .putBoolean("sponsorBlockEnabled", next.sponsorBlockEnabled)
-            .putBoolean("liveDanmakuWaterfall", next.liveDanmakuWaterfall)
-            .putBoolean("startupAutoPlayRecommend", next.startupAutoPlayRecommend)
-            .putBoolean("showPlayerStats", next.showPlayerStats)
-            .putBoolean("reduceMotion", next.reduceMotion)
-            .putFloat("subtitleSizeScale", next.subtitleSizeScale)
-            .putInt("sleepTimerMinutes", next.sleepTimerMinutes)
-            .putString("liquidGlassMode", next.liquidGlassMode.name)
-            .putInt("homeGridColumns", next.homeGridColumns)
-            .putBoolean("showClockCapsule", next.showClockCapsule)
-            .putString("cacheLimitTier", next.cacheLimitTier.name)
-            .putString("upBingeMode", next.upBingeMode.name)
-            .putString("updateChannel", next.updateChannel.name)
-            .apply()
+        synchronized(updateLock) {
+            val prev = _settings.value
+            val rawNext = transform(prev)
+            val next = rawNext.copy(
+                playbackSpeed = rawNext.playbackSpeed.safeClamp(0.5f, 3.0f, 1.0f),
+                danmakuOpacity = rawNext.danmakuOpacity.safeClamp(0.2f, 1.0f, 0.85f),
+                danmakuAreaRatio = rawNext.danmakuAreaRatio.safeClamp(0.25f, 1.0f, 0.50f),
+                subtitleSizeScale = rawNext.subtitleSizeScale.safeClamp(0.9f, 1.6f, 1.0f),
+                sleepTimerMinutes = rawNext.sleepTimerMinutes.coerceIn(-1, 240),
+                searchHistory = rawNext.searchHistory.distinct().take(10),
+                dislikedBvids = rawNext.dislikedBvids.distinct().take(120)
+            )
+            if (next == prev) return
+            _settings.value = next
+            val ed = sp.edit()
+            if (next.themeMode != prev.themeMode) ed.putString("themeMode", next.themeMode.name)
+            if (next.dnsMode != prev.dnsMode) ed.putString("dnsMode", next.dnsMode.name)
+            if (next.qualityPref != prev.qualityPref) ed.putString("qualityPref", next.qualityPref.name)
+            if (next.codecPref != prev.codecPref) ed.putString("codecPref", next.codecPref.name)
+            if (next.aspectMode != prev.aspectMode) ed.putString("aspectMode", next.aspectMode.name)
+            if (next.forceH264 != prev.forceH264) ed.putBoolean("forceH264", next.forceH264)
+            if (next.playbackSpeed != prev.playbackSpeed) ed.putFloat("playbackSpeed", next.playbackSpeed)
+            if (next.autoPlayNext != prev.autoPlayNext) ed.putBoolean("autoPlayNext", next.autoPlayNext)
+            if (next.skipOpEd != prev.skipOpEd) ed.putBoolean("skipOpEd", next.skipOpEd)
+            if (next.danmakuEnabled != prev.danmakuEnabled) ed.putBoolean("danmakuEnabled", next.danmakuEnabled)
+            if (next.danmakuOpacity != prev.danmakuOpacity) ed.putFloat("danmakuOpacity", next.danmakuOpacity)
+            if (next.danmakuDedupMerge != prev.danmakuDedupMerge) ed.putBoolean("danmakuDedupMerge", next.danmakuDedupMerge)
+            if (next.danmakuBlockColor != prev.danmakuBlockColor) ed.putBoolean("danmakuBlockColor", next.danmakuBlockColor)
+            if (next.danmakuAiLevel != prev.danmakuAiLevel) ed.putInt("danmakuAiLevel", next.danmakuAiLevel)
+            if (next.danmakuAreaRatio != prev.danmakuAreaRatio) ed.putFloat("danmakuAreaRatio", next.danmakuAreaRatio)
+            if (next.danmakuAntiBlock != prev.danmakuAntiBlock) ed.putBoolean("danmakuAntiBlock", next.danmakuAntiBlock)
+            if (next.sessdata != prev.sessdata) ed.putString("sessdata", next.sessdata)
+            if (next.biliJct != prev.biliJct) ed.putString("biliJct", next.biliJct)
+            if (next.dedeUserId != prev.dedeUserId) ed.putString("dedeUserId", next.dedeUserId)
+            if (next.buvid3 != prev.buvid3) ed.putString("buvid3", next.buvid3)
+            if (next.buvid4 != prev.buvid4) ed.putString("buvid4", next.buvid4)
+            if (next.nickname != prev.nickname) ed.putString("nickname", next.nickname)
+            if (next.searchHistory != prev.searchHistory) ed.putString("searchHistory", encodeStringList(next.searchHistory, 10))
+            if (next.dislikedBvids != prev.dislikedBvids) ed.putString("dislikedBvids", encodeStringList(next.dislikedBvids, 120))
+            if (next.dlnaCastEnabled != prev.dlnaCastEnabled) ed.putBoolean("dlnaCastEnabled", next.dlnaCastEnabled)
+            if (next.subtitleEnabled != prev.subtitleEnabled) ed.putBoolean("subtitleEnabled", next.subtitleEnabled)
+            if (next.sponsorBlockEnabled != prev.sponsorBlockEnabled) ed.putBoolean("sponsorBlockEnabled", next.sponsorBlockEnabled)
+            if (next.liveDanmakuWaterfall != prev.liveDanmakuWaterfall) ed.putBoolean("liveDanmakuWaterfall", next.liveDanmakuWaterfall)
+            if (next.startupAutoPlayRecommend != prev.startupAutoPlayRecommend) ed.putBoolean("startupAutoPlayRecommend", next.startupAutoPlayRecommend)
+            if (next.showPlayerStats != prev.showPlayerStats) ed.putBoolean("showPlayerStats", next.showPlayerStats)
+            if (next.reduceMotion != prev.reduceMotion) ed.putBoolean("reduceMotion", next.reduceMotion)
+            if (next.subtitleSizeScale != prev.subtitleSizeScale) ed.putFloat("subtitleSizeScale", next.subtitleSizeScale)
+            if (next.sleepTimerMinutes != prev.sleepTimerMinutes) ed.putInt("sleepTimerMinutes", next.sleepTimerMinutes)
+            if (next.liquidGlassMode != prev.liquidGlassMode) ed.putString("liquidGlassMode", next.liquidGlassMode.name)
+            if (next.homeGridColumns != prev.homeGridColumns) ed.putInt("homeGridColumns", next.homeGridColumns)
+            if (next.showClockCapsule != prev.showClockCapsule) ed.putBoolean("showClockCapsule", next.showClockCapsule)
+            if (next.cacheLimitTier != prev.cacheLimitTier) ed.putString("cacheLimitTier", next.cacheLimitTier.name)
+            if (next.upBingeMode != prev.upBingeMode) ed.putString("upBingeMode", next.upBingeMode.name)
+            if (next.updateChannel != prev.updateChannel) ed.putString("updateChannel", next.updateChannel.name)
+            ed.apply()
+        }
     }
 
     fun savePgcProgress(seasonId: Long, epId: Long, epIdx: Int, ratio: Float) {
         if (seasonId <= 0L) return
-        val r = ratio.coerceIn(0f, 1f)
-        sp.edit().putString("pgc_prog_$seasonId", "$epId|$epIdx|$r").apply()
+        val r = ratio.safeClamp(0f, 1f, 0f)
+        synchronized(updateLock) {
+            val ed = sp.edit().putString("pgc_prog_$seasonId", "$epId|$epIdx|$r")
+            val index = readStringList("pgc_prog_lru", 200).toMutableList()
+            val sidStr = seasonId.toString()
+            index.remove(sidStr)
+            index.add(0, sidStr)
+            while (index.size > 200) {
+                val dropped = index.removeAt(index.lastIndex)
+                ed.remove("pgc_prog_$dropped")
+            }
+            ed.putString("pgc_prog_lru", encodeStringList(index, 200)).apply()
+        }
     }
 
     fun getPgcProgress(seasonId: Long): PgcWatchProgress? {
@@ -244,7 +297,7 @@ class OndaPreferences(context: Context) {
         if (parts.size < 3) return null
         val eid = parts[0].toLongOrNull() ?: return null
         val idx = parts[1].toIntOrNull() ?: return null
-        val ratio = parts[2].toFloatOrNull() ?: 0f
+        val ratio = parts[2].toFloatOrNull()?.safeClamp(0f, 1f, 0f) ?: 0f
         return PgcWatchProgress(eid, idx, ratio)
     }
 }

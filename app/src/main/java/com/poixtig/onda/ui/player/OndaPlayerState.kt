@@ -137,18 +137,18 @@ class OndaPlayerUiState(
     var aiSummary by mutableStateOf<BiliAiSummary?>(null)
     var aiSummaryCid by mutableLongStateOf(0L)
     var aiSummaryLoading by mutableStateOf(false)
-    val loadedDmSegs = mutableSetOf<Int>()
-    val inFlightDmSegs: MutableSet<Int> = java.util.Collections.synchronizedSet(HashSet())
+    val loadedDmSegs: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    val inFlightDmSegs: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     val commentPageCache: MutableMap<Pair<Long, Int>, BiliCommentPage> =
         java.util.Collections.synchronizedMap(LinkedHashMap())
     var liveDanmakuList by mutableStateOf<List<BiliLiveDanmakuMsg>>(emptyList())
 
     // --- Adaptive Linear Seek Engine internals ---
+    private var toastJob: Job? = null
     private var seekHideJob: Job? = null
     private var seekHoldJob: Job? = null
     private var seekCommitJob: Job? = null
     private var seekHoldDir: Int = 0 // -1 rewind, +1 forward, 0 idle
-    private var seekHoldStartMs: Long = 0L
     private var seekIsHolding: Boolean = false
     private var seekFloatMs: Double = -1.0
 
@@ -178,11 +178,12 @@ class OndaPlayerUiState(
     fun hasAnyOverlayOpen(): Boolean =
         menuDrawerOpen || pausedBarVisible || detailSheetOpen || commentDrawerOpen ||
             coinDialogOpen || favDialogOpen || collectionSheetOpen || aiSummaryOpen ||
-            pagePickerOpen || chapterSheetOpen
+            pagePickerOpen || chapterSheetOpen || steinChoiceOverlayOpen
 
     fun showToast(m: String) {
+        toastJob?.cancel()
         toastMsg = m
-        scope.launch {
+        toastJob = scope.launch {
             delay(2_400L)
             if (toastMsg == m) toastMsg = null
         }
@@ -211,7 +212,7 @@ class OndaPlayerUiState(
 
     /**
      * Triggered on initial KeyDown (repeatCount == 0) of LEFT / RIGHT:
-     *  - Instant 1-second precision step (never triggers multiplier on quick tap)
+     *  - Instant adaptive tap step (2s / 5s / 10s / 15s depending on duration)
      *  - Reversing direction resets hold ramp immediately (Lock 3)
      *  - Holding > 220ms engages smooth linear ramp from 1s/s -> maxCap over 2.5s
      */
@@ -231,7 +232,6 @@ class OndaPlayerUiState(
         seekHideJob?.cancel()
         seekHoldDir = dir
         seekIsForward = forward
-        seekHoldStartMs = System.currentTimeMillis()
         seekIsHolding = false
 
         val baseMs = if (seekPreviewMs >= 0L) {
@@ -252,16 +252,21 @@ class OndaPlayerUiState(
         seekHoldJob = scope.launch {
             delay(220L)
             seekIsHolding = true
-            val rampStart = System.currentTimeMillis()
+            val rampStartMs = System.nanoTime() / 1_000_000L
+            var lastTickMs = rampStartMs
             val maxRate = maxSeekRateSecPerSec(dur)
             val tickMs = 50L
+            val maxSafeDouble = (dur - 1_000L).coerceAtLeast(0L).toDouble()
             while (isActive && seekHoldDir == dir) {
                 delay(tickMs)
-                val heldSec = (System.currentTimeMillis() - rampStart) / 1000.0
+                val nowMs = System.nanoTime() / 1_000_000L
+                val dtMs = (nowMs - lastTickMs).coerceIn(1L, 250L)
+                lastTickMs = nowMs
+                val heldSec = (nowMs - rampStartMs) / 1000.0
                 val rampFraction = (heldSec / 2.5).coerceIn(0.0, 1.0)
                 val rateSecPerSec = 1.0 + (maxRate - 1.0) * rampFraction
-                val deltaMs = rateSecPerSec * tickMs * dir
-                val nextDouble = (seekFloatMs + deltaMs).coerceIn(0.0, (dur - 1_000L).coerceAtLeast(0L).toDouble())
+                val deltaMs = rateSecPerSec * dtMs * dir
+                val nextDouble = (seekFloatMs + deltaMs).coerceIn(0.0, maxSafeDouble)
                 seekFloatMs = nextDouble
                 seekPreviewMs = nextDouble.toLong()
             }
@@ -271,7 +276,7 @@ class OndaPlayerUiState(
     /** Triggered on KeyUp of LEFT / RIGHT: immediately stops ramp & commits seek seamlessly. */
     fun onSeekKeyUp(forward: Boolean, playerHost: OndaPlayerHost) {
         val dir = if (forward) 1 else -1
-        if (seekHoldDir != dir && seekPreviewMs < 0L) return
+        if (seekHoldDir != dir) return
         val wasHolding = seekIsHolding
         seekHoldJob?.cancel()
         seekHoldJob = null
@@ -281,7 +286,7 @@ class OndaPlayerUiState(
         val targetMs = seekPreviewMs
         if (targetMs < 0L) return
 
-        // Quick tap gets a short 180ms coalesce window for consecutive 1s taps; long-press commits immediately!
+        // Quick tap gets a short 180ms coalesce window for consecutive taps; long-press commits immediately.
         seekCommitJob?.cancel()
         seekCommitJob = scope.launch {
             if (!wasHolding) delay(180L)

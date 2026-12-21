@@ -1,5 +1,7 @@
 package com.poixtig.onda.data.api
 
+import androidx.compose.runtime.Immutable
+import com.poixtig.onda.BuildConfig
 import com.poixtig.onda.diag.OndaDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -7,22 +9,30 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToLong
 
+@Immutable
 data class BiliChapter(val fromSec: Long, val toSec: Long, val title: String)
+@Immutable
 data class BiliSubtitleTrack(val lan: String, val lanDoc: String, val url: String)
+@Immutable
 data class BiliSubtitleCue(val fromMs: Long, val toMs: Long, val content: String)
+@Immutable
 data class BiliPlayerV2Meta(
     val chapters: List<BiliChapter> = emptyList(),
     val subtitles: List<BiliSubtitleTrack> = emptyList(),
     val graphVersion: Long = 0L
 )
+@Immutable
 data class BiliSteinChoice(
     val id: Long,
     val cid: Long,
     val option: String,
     val isDefault: Boolean = false
 )
+@Immutable
 data class BiliSteinEdgeInfo(
     val title: String = "",
     val edgeId: Long = 0L,
@@ -31,9 +41,13 @@ data class BiliSteinEdgeInfo(
     val choices: List<BiliSteinChoice> = emptyList(),
     val isLeaf: Boolean = false
 )
+@Immutable
 data class BiliAiPoint(val timestampSec: Long, val title: String, val content: String)
+@Immutable
 data class BiliAiSummary(val summary: String, val points: List<BiliAiPoint> = emptyList(), val errorHint: String? = null)
+@Immutable
 data class SponsorSegment(val startMs: Long, val endMs: Long, val category: String)
+@Immutable
 data class BiliVideoshotInfo(
     val images: List<String>,
     val imgXLen: Int,
@@ -64,7 +78,7 @@ object BiliPlayerExtras {
             if (BiliWbiSigner.hasValidKey()) {
                 add("https://api.bilibili.com/x/player/wbi/v2?${BiliWbiSigner.signQuery(params)}")
             }
-            val plain = params.entries.joinToString("&") { "${it.key}=${it.value}" }
+            val plain = params.entries.joinToString("&") { "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}" }
             add("https://api.bilibili.com/x/player/v2?$plain")
         }
 
@@ -79,7 +93,9 @@ object BiliPlayerExtras {
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
-                    val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data") ?: return@use null
+                    val root = JSONObject(resp.body?.string().orEmpty())
+                    if (root.optInt("code", -1) != 0) return@use null
+                    val data = root.optJSONObject("data") ?: return@use null
 
                     val chapters = ArrayList<BiliChapter>()
                     val vps = data.optJSONArray("view_points")
@@ -102,7 +118,12 @@ object BiliPlayerExtras {
                             val o = subArr.optJSONObject(i) ?: continue
                             val rawUrl = o.optString("subtitle_url").trim()
                             if (rawUrl.isBlank()) continue
-                            val fullUrl = if (rawUrl.startsWith("//")) "https:$rawUrl" else rawUrl
+                            val fullUrl = when {
+                                rawUrl.startsWith("//") -> "https:$rawUrl"
+                                rawUrl.startsWith("http://") -> rawUrl.replaceFirst("http://", "https://")
+                                else -> rawUrl
+                            }
+                            if (!fullUrl.startsWith("https://")) continue
                             subs.add(
                                 BiliSubtitleTrack(
                                     lan = o.optString("lan").trim(),
@@ -128,19 +149,23 @@ object BiliPlayerExtras {
                     BiliPlayerV2Meta(chapters = chapters, subtitles = sortedSubs, graphVersion = graphVersion)
                 }
             }.getOrNull()
-            if (res != null && (res.chapters.isNotEmpty() || res.subtitles.isNotEmpty() || res.graphVersion > 0L)) {
-                return@withContext res
-            }
+            // Return immediately once an endpoint succeeds with code == 0 (avoid redundant second request).
+            if (res != null) return@withContext res
         }
         BiliPlayerV2Meta()
     }
 
     /** Download & parse Bilibili JSON subtitle cues. */
     suspend fun fetchSubtitleCues(client: OkHttpClient, subtitleUrl: String): List<BiliSubtitleCue> = withContext(Dispatchers.IO) {
-        if (subtitleUrl.isBlank()) return@withContext emptyList()
+        val safeUrl = when {
+            subtitleUrl.startsWith("//") -> "https:$subtitleUrl"
+            subtitleUrl.startsWith("http://") -> subtitleUrl.replaceFirst("http://", "https://")
+            else -> subtitleUrl
+        }
+        if (!safeUrl.startsWith("https://")) return@withContext emptyList()
         runCatching {
             val req = Request.Builder()
-                .url(subtitleUrl)
+                .url(safeUrl)
                 .header("User-Agent", UA)
                 .header("Referer", BiliApiClient.REFERER)
                 .get()
@@ -151,8 +176,8 @@ object BiliPlayerExtras {
                 val out = ArrayList<BiliSubtitleCue>(arr.length())
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    val fromMs = (o.optDouble("from", -1.0) * 1000.0).toLong()
-                    val toMs = (o.optDouble("to", -1.0) * 1000.0).toLong()
+                    val fromMs = (o.optDouble("from", -1.0) * 1000.0).roundToLong()
+                    val toMs = (o.optDouble("to", -1.0) * 1000.0).roundToLong()
                     val txt = o.optString("content").trim()
                     if (fromMs >= 0L && toMs > fromMs && txt.isNotBlank()) {
                         out.add(BiliSubtitleCue(fromMs, toMs, txt))
@@ -178,7 +203,15 @@ object BiliPlayerExtras {
                 hi = mid - 1
             }
         }
-        if (best >= 0 && posMs <= cues[best].toMs) return cues[best].content
+        // Scan backwards slightly to catch longer overlapping cues starting earlier.
+        var i = best
+        var checked = 0
+        while (i >= 0 && checked < 8) {
+            val cue = cues[i]
+            if (posMs <= cue.toMs) return cue.content
+            i--
+            checked++
+        }
         return null
     }
 
@@ -186,8 +219,9 @@ object BiliPlayerExtras {
     suspend fun fetchOnlineTotal(client: OkHttpClient, bvid: String, cid: Long, cookieHeader: String): String = withContext(Dispatchers.IO) {
         if (bvid.isBlank() || cid <= 0L) return@withContext ""
         runCatching {
+            val encBv = URLEncoder.encode(bvid, "UTF-8")
             val req = Request.Builder()
-                .url("https://api.bilibili.com/x/player/online/total?bvid=$bvid&cid=$cid")
+                .url("https://api.bilibili.com/x/player/online/total?bvid=$encBv&cid=$cid")
                 .header("User-Agent", UA)
                 .header("Referer", BiliApiClient.REFERER)
                 .apply { if (cookieHeader.isNotBlank()) header("Cookie", cookieHeader) }
@@ -219,7 +253,7 @@ object BiliPlayerExtras {
                 if (upMid > 0L) put("up_mid", upMid.toString())
             }
             val query = if (BiliWbiSigner.hasValidKey()) BiliWbiSigner.signQuery(params)
-            else params.entries.joinToString("&") { "${it.key}=${it.value}" }
+            else params.entries.joinToString("&") { "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}" }
             val req = Request.Builder()
                 .url("https://api.bilibili.com/x/web-interface/view/conclusion/get?$query")
                 .header("User-Agent", UA)
@@ -279,8 +313,9 @@ object BiliPlayerExtras {
                 .connectTimeout(3, TimeUnit.SECONDS)
                 .readTimeout(4, TimeUnit.SECONDS)
                 .build()
+            val encBv = URLEncoder.encode(bvid, "UTF-8")
             val req = Request.Builder()
-                .url("https://api.bilibili.com/x/player/videoshot?bvid=$bvid&cid=$cid&index=1")
+                .url("https://api.bilibili.com/x/player/videoshot?bvid=$encBv&cid=$cid&index=1")
                 .header("User-Agent", UA)
                 .header("Referer", BiliApiClient.REFERER)
                 .apply { if (cookieHeader.isNotBlank()) header("Cookie", cookieHeader) }
@@ -318,10 +353,11 @@ object BiliPlayerExtras {
                 .connectTimeout(3, TimeUnit.SECONDS)
                 .readTimeout(4, TimeUnit.SECONDS)
                 .build()
-            val url = "https://bsbsb.top/api/skipSegments?videoID=$bvid&categories=%5B%22sponsor%22%5D"
+            val encBv = URLEncoder.encode(bvid, "UTF-8")
+            val url = "https://bsbsb.top/api/skipSegments?videoID=$encBv&categories=%5B%22sponsor%22%5D"
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "OndaTV/1.4")
+                .header("User-Agent", "OndaTV/${BuildConfig.VERSION_NAME}")
                 .get()
                 .build()
             fastClient.newCall(req).execute().use { resp ->
@@ -332,8 +368,8 @@ object BiliPlayerExtras {
                     val o = arr.optJSONObject(i) ?: continue
                     val seg = o.optJSONArray("segment") ?: continue
                     if (seg.length() < 2) continue
-                    val startMs = (seg.optDouble(0, -1.0) * 1000.0).toLong()
-                    val endMs = (seg.optDouble(1, -1.0) * 1000.0).toLong()
+                    val startMs = (seg.optDouble(0, -1.0) * 1000.0).roundToLong()
+                    val endMs = (seg.optDouble(1, -1.0) * 1000.0).roundToLong()
                     if (startMs >= 0L && endMs > startMs + 1_500L) {
                         out.add(SponsorSegment(startMs, endMs, o.optString("category", "sponsor")))
                     }
@@ -354,8 +390,9 @@ object BiliPlayerExtras {
     ): BiliSteinEdgeInfo? = withContext(Dispatchers.IO) {
         if (bvid.isBlank() || graphVersion <= 0L) return@withContext null
         runCatching {
+            val encBv = URLEncoder.encode(bvid, "UTF-8")
             val edgeParam = if (edgeId > 0L) "&edge_id=$edgeId" else ""
-            val url = "https://api.bilibili.com/x/stein/edgeinfo_v2?bvid=$bvid&graph_version=$graphVersion$edgeParam"
+            val url = "https://api.bilibili.com/x/stein/edgeinfo_v2?bvid=$encBv&graph_version=$graphVersion$edgeParam"
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", UA)

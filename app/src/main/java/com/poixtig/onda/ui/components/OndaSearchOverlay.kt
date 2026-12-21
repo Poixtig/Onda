@@ -11,6 +11,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,8 +41,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import com.poixtig.onda.ui.theme.LocalOndaPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -61,13 +68,15 @@ fun OndaSearchOverlay(
     val settings by app.preferences.settings.collectAsState()
 
     val searchBtnFocus = remember { FocusRequester() }
-    val imeFieldFocus = remember { FocusRequester() }
     val firstResultFocus = remember { FocusRequester() }
     val firstSuggestFocus = remember { FocusRequester() }
     val firstHotFocus = remember { FocusRequester() }
-    val resultTabRequesters = remember { SearchFilterTab.values().map { FocusRequester() } }
+    val resultTabRequesters = remember { SearchFilterTab.entries.map { FocusRequester() } }
     val searchGridState = searchState.gridState
     val resultCardFocusMap = remember { mutableMapOf<Int, FocusRequester>() }
+    val searchJobRef = remember { arrayOfNulls<Job>(1) }
+    val loadMoreJobRef = remember { arrayOfNulls<Job>(1) }
+    val searchGenRef = remember { intArrayOf(0) }
 
     var query by remember(searchState) { mutableStateOf(searchState.query) }
     var showResultScreen by remember(searchState) { mutableStateOf(searchState.showResultScreen) }
@@ -75,8 +84,6 @@ fun OndaSearchOverlay(
     var sortOrder by remember(searchState) { mutableStateOf(searchState.sortOrder) }
     var imeMode by remember { mutableStateOf(false) }
     var useNineKey by remember { mutableStateOf(true) }
-    var t9Digits by remember { mutableStateOf("") }
-    var pinyinBuffer by remember { mutableStateOf("") }
     var hotWords by remember { mutableStateOf<List<String>>(emptyList()) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
 
@@ -87,9 +94,11 @@ fun OndaSearchOverlay(
 
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreErr by remember { mutableStateOf<String?>(null) }
     var searchPage by remember(searchState) { mutableIntStateOf(searchState.searchPage) }
     var searchHasMore by remember(searchState) { mutableStateOf(searchState.searchHasMore) }
     var activeSearchKw by remember(searchState) { mutableStateOf(searchState.activeSearchKw) }
+    var err by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(query, showResultScreen, filterTab, sortOrder, activeSearchKw, videoResults, pgcResults, userResults, liveResults, searchPage, searchHasMore) {
         searchState.query = query
@@ -109,15 +118,16 @@ fun OndaSearchOverlay(
         resultCardFocusMap.clear()
     }
 
-    LaunchedEffect(showResultScreen, searchState.lastClickedIndex, filterTab, videoResults.size, pgcResults.size, userResults.size, liveResults.size) {
-        if (showResultScreen && !loading) {
+    // Restore focus once when entering/returning to results without yanking focus on pagination appends
+    LaunchedEffect(showResultScreen, filterTab, activeSearchKw, loading) {
+        if (showResultScreen && !loading && searchState.lastClickedIndex >= 0) {
             val maxIdx = when (filterTab) {
                 SearchFilterTab.VIDEO -> videoResults.lastIndex
                 SearchFilterTab.BANGUMI, SearchFilterTab.CINEMA -> pgcResults.lastIndex
                 SearchFilterTab.USER -> userResults.lastIndex
                 SearchFilterTab.LIVE -> liveResults.lastIndex
             }
-            if (maxIdx >= 0 && searchState.lastClickedIndex >= 0) {
+            if (maxIdx >= 0) {
                 val tIdx = searchState.lastClickedIndex.coerceIn(0, maxIdx)
                 val vis = searchGridState.layoutInfo.visibleItemsInfo.any { it.index == tIdx }
                 if (!vis) {
@@ -135,17 +145,11 @@ fun OndaSearchOverlay(
             }
         }
     }
-    var err by remember { mutableStateOf<String?>(null) }
-
-    val keys = remember {
-        listOf("A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","1","2","3","4","5","6","7","8","9","0")
-    }
 
     fun enterImeMode() {
         imeMode = true
         scope.launch {
             delay(40)
-            runCatching { imeFieldFocus.requestFocus() }
             keyboard?.show()
             runCatching {
                 val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -164,57 +168,84 @@ fun OndaSearchOverlay(
         val kw = (keywordOverride ?: query).trim()
         val tab = tabOverride ?: filterTab
         val sort = sortOverride ?: sortOrder
-        if (sortOverride != null) sortOrder = sortOverride
         if (kw.isBlank()) return
+        searchJobRef[0]?.cancel()
+        loadMoreJobRef[0]?.cancel()
+        val gen = ++searchGenRef[0]
+        if (sortOverride != null) sortOrder = sortOverride
         if (keywordOverride != null) query = kw
         if (tabOverride != null) filterTab = tabOverride
         imeMode = false
         keyboard?.hide()
         showResultScreen = true
+        searchState.lastClickedIndex = -1
         app.preferences.update { st -> st.copy(searchHistory = (listOf(kw) + st.searchHistory.filter { it != kw }).take(10)) }
-        loading = true; loadingMore = false; err = null; searchPage = 1; searchHasMore = true; activeSearchKw = kw
-        scope.launch {
+        loading = true; loadingMore = false; loadMoreErr = null; err = null; searchPage = 1; searchHasMore = true; activeSearchKw = kw
+        val targetSort = sort.apiOrder
+        searchJobRef[0] = scope.launch {
+            runCatching { searchGridState.scrollToItem(0) }
             when (tab) {
                 SearchFilterTab.VIDEO -> {
-                    app.apiClient.searchVideos(kw, 1, sortOrder.apiOrder)
+                    videoResults = emptyList()
+                    app.apiClient.searchVideos(kw, 1, targetSort)
                         .onSuccess { firstPage ->
+                            if (gen != searchGenRef[0]) return@onSuccess
                             videoResults = firstPage
                             if (firstPage.isEmpty()) {
                                 err = "未找到相关视频"
                                 searchHasMore = false
                             } else { searchHasMore = firstPage.size >= 18 }
                         }
-                        .onFailure { err = it.message ?: "搜索失败"; searchHasMore = false }
+                        .onFailure {
+                            if (gen != searchGenRef[0]) return@onFailure
+                            err = it.message ?: "搜索失败"; searchHasMore = false
+                        }
                 }
                 SearchFilterTab.BANGUMI, SearchFilterTab.CINEMA -> {
+                    pgcResults = emptyList()
                     val st = if (tab == SearchFilterTab.BANGUMI) "media_bangumi" else "media_ft"
                     app.apiClient.searchPgc(kw, st)
                         .onSuccess {
+                            if (gen != searchGenRef[0]) return@onSuccess
                             pgcResults = it
                             searchHasMore = false
                             if (it.isEmpty()) err = "未找到相关${tab.label}"
                         }
-                        .onFailure { err = it.message ?: "搜索失败"; searchHasMore = false }
+                        .onFailure {
+                            if (gen != searchGenRef[0]) return@onFailure
+                            err = it.message ?: "搜索失败"; searchHasMore = false
+                        }
                 }
                 SearchFilterTab.USER -> {
+                    userResults = emptyList()
                     app.apiClient.searchUsers(kw, 1)
                         .onSuccess {
+                            if (gen != searchGenRef[0]) return@onSuccess
                             userResults = it
                             searchHasMore = it.size >= 18
                             if (it.isEmpty()) err = "未找到相关 UP 主"
                         }
-                        .onFailure { err = it.message ?: "搜索用户失败"; searchHasMore = false }
+                        .onFailure {
+                            if (gen != searchGenRef[0]) return@onFailure
+                            err = it.message ?: "搜索用户失败"; searchHasMore = false
+                        }
                 }
                 SearchFilterTab.LIVE -> {
+                    liveResults = emptyList()
                     app.apiClient.searchLiveRooms(kw, 1)
                         .onSuccess {
+                            if (gen != searchGenRef[0]) return@onSuccess
                             liveResults = it
                             searchHasMore = it.size >= 18
                             if (it.isEmpty()) err = "未找到相关直播间"
                         }
-                        .onFailure { err = it.message ?: "搜索直播失败"; searchHasMore = false }
+                        .onFailure {
+                            if (gen != searchGenRef[0]) return@onFailure
+                            err = it.message ?: "搜索直播失败"; searchHasMore = false
+                        }
                 }
             }
+            if (gen != searchGenRef[0]) return@launch
             loading = false
             val got = when (tab) {
                 SearchFilterTab.VIDEO -> videoResults.isNotEmpty()
@@ -223,50 +254,75 @@ fun OndaSearchOverlay(
                 SearchFilterTab.LIVE -> liveResults.isNotEmpty()
             }
             delay(80)
+            if (gen != searchGenRef[0]) return@launch
             if (got) runCatching { firstResultFocus.requestFocus() }
             else {
-                val tIdx = SearchFilterTab.values().indexOf(tab)
+                val tIdx = SearchFilterTab.entries.indexOf(tab)
                 if (tIdx in resultTabRequesters.indices) runCatching { resultTabRequesters[tIdx].requestFocus() }
             }
         }
     }
 
-    fun loadMoreSearch() {
+    fun loadMoreSearch(forceRetry: Boolean = false) {
         if (loading || loadingMore || !searchHasMore || activeSearchKw.isBlank()) return
+        if (!forceRetry && loadMoreErr != null) return
         loadingMore = true
+        loadMoreErr = null
+        val gen = searchGenRef[0]
         val targetKw = activeSearchKw
         val targetTab = filterTab
+        val targetSort = sortOrder.apiOrder
         val nextPage = searchPage + 1
-        scope.launch {
+        loadMoreJobRef[0] = scope.launch {
             try {
                 when (targetTab) {
                     SearchFilterTab.VIDEO -> {
-                        app.apiClient.searchVideos(targetKw, nextPage, sortOrder.apiOrder).onSuccess { more ->
-                            if (activeSearchKw != targetKw || filterTab != targetTab) return@onSuccess
-                            val seen = videoResults.map { it.bvid }.toHashSet()
-                            val fresh = more.filter { it.bvid !in seen }
-                            if (fresh.isNotEmpty()) { videoResults = videoResults + fresh; searchPage = nextPage } else searchHasMore = false
-                        }
+                        app.apiClient.searchVideos(targetKw, nextPage, targetSort)
+                            .onSuccess { more ->
+                                if (gen != searchGenRef[0] || activeSearchKw != targetKw || filterTab != targetTab) return@onSuccess
+                                val seen = videoResults.map { it.bvid }.toHashSet()
+                                val fresh = more.filter { it.bvid !in seen }
+                                if (fresh.isNotEmpty()) { videoResults = videoResults + fresh; searchPage = nextPage } else searchHasMore = false
+                            }
+                            .onFailure {
+                                if (gen == searchGenRef[0] && activeSearchKw == targetKw && filterTab == targetTab) {
+                                    loadMoreErr = it.message ?: "加载更多失败"
+                                }
+                            }
                     }
                     SearchFilterTab.USER -> {
-                        app.apiClient.searchUsers(targetKw, nextPage).onSuccess { more ->
-                            if (activeSearchKw != targetKw || filterTab != targetTab) return@onSuccess
-                            val seen = userResults.map { it.mid }.toHashSet()
-                            val fresh = more.filter { it.mid !in seen }
-                            if (fresh.isNotEmpty()) { userResults = userResults + fresh; searchPage = nextPage } else searchHasMore = false
-                        }
+                        app.apiClient.searchUsers(targetKw, nextPage)
+                            .onSuccess { more ->
+                                if (gen != searchGenRef[0] || activeSearchKw != targetKw || filterTab != targetTab) return@onSuccess
+                                val seen = userResults.map { it.mid }.toHashSet()
+                                val fresh = more.filter { it.mid !in seen }
+                                if (fresh.isNotEmpty()) { userResults = userResults + fresh; searchPage = nextPage } else searchHasMore = false
+                            }
+                            .onFailure {
+                                if (gen == searchGenRef[0] && activeSearchKw == targetKw && filterTab == targetTab) {
+                                    loadMoreErr = it.message ?: "加载更多失败"
+                                }
+                            }
                     }
                     SearchFilterTab.LIVE -> {
-                        app.apiClient.searchLiveRooms(targetKw, nextPage).onSuccess { more ->
-                            if (activeSearchKw != targetKw || filterTab != targetTab) return@onSuccess
-                            val seen = liveResults.map { it.liveRoomId }.toHashSet()
-                            val fresh = more.filter { it.liveRoomId !in seen }
-                            if (fresh.isNotEmpty()) { liveResults = liveResults + fresh; searchPage = nextPage } else searchHasMore = false
-                        }
+                        app.apiClient.searchLiveRooms(targetKw, nextPage)
+                            .onSuccess { more ->
+                                if (gen != searchGenRef[0] || activeSearchKw != targetKw || filterTab != targetTab) return@onSuccess
+                                val seen = liveResults.map { it.liveRoomId }.toHashSet()
+                                val fresh = more.filter { it.liveRoomId !in seen }
+                                if (fresh.isNotEmpty()) { liveResults = liveResults + fresh; searchPage = nextPage } else searchHasMore = false
+                            }
+                            .onFailure {
+                                if (gen == searchGenRef[0] && activeSearchKw == targetKw && filterTab == targetTab) {
+                                    loadMoreErr = it.message ?: "加载更多失败"
+                                }
+                            }
                     }
                     else -> searchHasMore = false
                 }
-            } finally { loadingMore = false }
+            } finally {
+                if (gen == searchGenRef[0]) loadingMore = false
+            }
         }
     }
 
@@ -277,15 +333,21 @@ fun OndaSearchOverlay(
             total > 0 && last >= total - 6
         }
     }
-    LaunchedEffect(searchNearBottom, videoResults.size, userResults.size, liveResults.size) {
-        if (showResultScreen && searchNearBottom) loadMoreSearch()
+    LaunchedEffect(searchNearBottom, videoResults.size, userResults.size, liveResults.size, loadMoreErr, loading, loadingMore, searchHasMore) {
+        if (showResultScreen && searchNearBottom && loadMoreErr == null && !loading && !loadingMore && searchHasMore) {
+            loadMoreSearch()
+        }
     }
 
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { OndaPinyinEngine.ensureLoaded(ctx) }
-        delay(60)
-        runCatching { searchBtnFocus.requestFocus() }
-        hotWords = app.apiClient.fetchHotSearch().getOrDefault(emptyList())
+        coroutineScope {
+            val pinyinJob = async(Dispatchers.IO) { OndaPinyinEngine.ensureLoaded(ctx) }
+            val hotJob = async { app.apiClient.fetchHotSearch().getOrDefault(emptyList()) }
+            delay(60)
+            if (!showResultScreen) runCatching { searchBtnFocus.requestFocus() }
+            pinyinJob.await()
+            hotWords = hotJob.await()
+        }
     }
 
     var localMatches by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -296,7 +358,8 @@ fun OndaSearchOverlay(
             suggestions = emptyList()
             return@LaunchedEffect
         }
-        val local = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        suggestions = emptyList()
+        val local = withContext(Dispatchers.Default) {
             OndaPinyinEngine.lookupCandidates(ctx, clean, isT9 = false, limit = 10)
         }
         localMatches = local
@@ -311,28 +374,44 @@ fun OndaSearchOverlay(
     val crossWheelFocus = remember { FocusRequester() }
     val nineKeyFocusMap = remember { mutableMapOf<String, FocusRequester>() }
     var lastWheelDigit by remember { mutableStateOf("") }
+    var pendingWheelRestoreDigit by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        val result = withContext(Dispatchers.IO) {
+            val base = app.lanLogServer.start(scope) { remoteKw ->
+                scope.launch(Dispatchers.Main) {
+                    if (remoteKw.isNotBlank()) doSearch(remoteKw, SearchFilterTab.VIDEO)
+                }
+            }
+            if (base != null) {
+                val sUrl = "${base.trimEnd('/')}/search"
+                val qr = runCatching { generateQrBitmap(sUrl, 280) }.getOrNull()
+                sUrl to qr
+            } else null
+        }
+        if (!isActive) {
+            app.lanLogServer.stop()
+        } else if (result != null) {
+            lanSearchUrl = result.first
+            lanSearchQr = result.second
+        }
+    }
 
     DisposableEffect(Unit) {
-        val base = app.lanLogServer.start(scope) { remoteKw ->
-            scope.launch(kotlinx.coroutines.Dispatchers.Main) {
-                if (remoteKw.isNotBlank()) doSearch(remoteKw, SearchFilterTab.VIDEO)
-            }
+        onDispose {
+            searchJobRef[0]?.cancel()
+            loadMoreJobRef[0]?.cancel()
+            app.lanLogServer.stop()
         }
-        if (base != null) {
-            val sUrl = "${base.trimEnd('/')}/search"
-            lanSearchUrl = sUrl
-            lanSearchQr = runCatching { generateQrBitmap(sUrl, 280) }.getOrNull()
-        }
-        onDispose { app.lanLogServer.stop() }
     }
 
     LaunchedEffect(crossWheelKey) {
         if (crossWheelKey != null) {
             withFrameNanos {}
             runCatching { crossWheelFocus.requestFocus() }
-        } else if (lastWheelDigit.isNotEmpty()) {
-            val restoreDigit = lastWheelDigit
-            lastWheelDigit = ""
+        } else if (pendingWheelRestoreDigit.isNotEmpty()) {
+            val restoreDigit = pendingWheelRestoreDigit
+            pendingWheelRestoreDigit = ""
             runCatching { nineKeyFocusMap[restoreDigit]?.requestFocus() }
         }
     }
@@ -354,12 +433,6 @@ fun OndaSearchOverlay(
 
     Box(
         Modifier.fillMaxSize().background(p.background)
-            .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                    handleSearchBack()
-                    true
-                } else false
-            }
             .padding(24.dp)
     ) {
         if (!showResultScreen) {
@@ -376,11 +449,15 @@ fun OndaSearchOverlay(
                     crossWheelFocus = crossWheelFocus,
                     nineKeyFocusMap = nineKeyFocusMap,
                     onQueryChange = { query = it },
-                    onToggleNineKey = { useNineKey = !useNineKey; crossWheelKey = null },
+                    onToggleNineKey = { useNineKey = !useNineKey; crossWheelKey = null; if (imeMode) exitImeMode() },
                     onEnterIme = { enterImeMode() },
                     onExitIme = { exitImeMode() },
                     onDoSearch = { kw -> doSearch(kw) },
-                    onOpenCrossWheel = { d, l -> lastWheelDigit = d; crossWheelKey = d to l },
+                    onOpenCrossWheel = { d, l ->
+                        lastWheelDigit = d
+                        pendingWheelRestoreDigit = d
+                        crossWheelKey = d to l
+                    },
                     onCloseCrossWheel = { crossWheelKey = null },
                     onCommitCandidate = { word -> query = applyOndaPinyinCandidate(query, word) },
                     onDismiss = onDismiss
@@ -396,7 +473,7 @@ fun OndaSearchOverlay(
                     if (query.isNotBlank() && liveList.isNotEmpty()) {
                         Text("首字母 / 实时联想（点选直接搜索）", color = p.pink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.weight(1f)) {
-                            items(liveList.size) { i ->
+                            items(liveList.size, key = { "${liveList[it]}_$it" }) { i ->
                                 val sg = liveList[i]
                                 var f by remember { mutableStateOf(false) }
                                 Row(
@@ -407,7 +484,7 @@ fun OndaSearchOverlay(
                                         .onFocusChanged { f = it.isFocused }
                                         .focusable()
                                         .onPreviewKeyEvent { ev ->
-                                            if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                                            if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                                 doSearch(sg, SearchFilterTab.VIDEO); true
                                             } else false
                                         }
@@ -428,7 +505,7 @@ fun OndaSearchOverlay(
                                     OndaFocusPill("清空") { app.preferences.update { it.copy(searchHistory = emptyList()) } }
                                 }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(settings.searchHistory.size) { i ->
+                                    items(settings.searchHistory.size, key = { "${settings.searchHistory[it]}_$it" }) { i ->
                                         val h = settings.searchHistory[i]
                                         OndaFocusPill(h) { doSearch(h, SearchFilterTab.VIDEO) }
                                     }
@@ -437,7 +514,7 @@ fun OndaSearchOverlay(
                         }
                         Text("B 站热搜榜", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                            items(hotWords.size) { i ->
+                            items(hotWords.size, key = { "${hotWords[it]}_$it" }) { i ->
                                 val hw = hotWords[i]
                                 var f by remember { mutableStateOf(false) }
                                 Row(
@@ -448,7 +525,7 @@ fun OndaSearchOverlay(
                                         .onFocusChanged { f = it.isFocused }
                                         .focusable()
                                         .onPreviewKeyEvent { ev ->
-                                            if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                                            if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                                 doSearch(hw, SearchFilterTab.VIDEO); true
                                             } else false
                                         }
@@ -500,6 +577,7 @@ fun OndaSearchOverlay(
                 ) {
                     OndaFocusPill("← 修改搜索") {
                         showResultScreen = false
+                        searchState.lastClickedIndex = -1
                         scope.launch { delay(60); runCatching { searchBtnFocus.requestFocus() } }
                     }
                     Text(
@@ -508,10 +586,11 @@ fun OndaSearchOverlay(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(Modifier.width(6.dp))
-                    SearchFilterTab.values().forEachIndexed { idx, tab ->
+                    SearchFilterTab.entries.forEachIndexed { idx, tab ->
                         OndaFocusPill(
                             label = tab.label,
                             active = (filterTab == tab),
@@ -529,7 +608,7 @@ fun OndaSearchOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("排序：", color = p.textSecondary, fontSize = 12.sp)
-                        SearchSortOrder.values().forEach { s ->
+                        SearchSortOrder.entries.forEach { s ->
                             OndaFocusPill(s.label, active = (sortOrder == s)) {
                                 if (sortOrder != s) doSearch(activeSearchKw, SearchFilterTab.VIDEO, s)
                             }
@@ -540,7 +619,14 @@ fun OndaSearchOverlay(
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when {
                         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { OndaSearchRadarLoader("正在搜索「$activeSearchKw」") }
-                        err != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(err!!, color = p.textSecondary, fontSize = 15.sp) }
+                        err != null -> Column(
+                            Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+                        ) {
+                            Text(err!!, color = p.textSecondary, fontSize = 15.sp)
+                            OndaFocusPill("重新搜索", active = true) { doSearch(activeSearchKw, filterTab, sortOrder) }
+                        }
                         filterTab == SearchFilterTab.VIDEO -> {
                             LazyVerticalGrid(
                                 state = searchGridState,
@@ -555,6 +641,18 @@ fun OndaSearchOverlay(
                                     val mod = if (idx == 0) Modifier.focusRequester(firstResultFocus).focusRequester(cReq) else Modifier.focusRequester(cReq)
                                     SearchVideoResultCard(card, mod) {
                                         searchState.lastClickedIndex = idx; onPlayQueue(videoResults, idx)
+                                    }
+                                }
+                                if (loadingMore || loadMoreErr != null) {
+                                    item(key = "search_video_footer", span = { GridItemSpan(maxLineSpan) }) {
+                                        if (loadMoreErr != null) {
+                                            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(loadMoreErr!!, color = p.warning, fontSize = 13.sp)
+                                                OndaFocusPill("重试加载", active = true) { loadMoreSearch(forceRetry = true) }
+                                            }
+                                        } else {
+                                            OndaFooterLoadMoreBar()
+                                        }
                                     }
                                 }
                             }
@@ -593,6 +691,18 @@ fun OndaSearchOverlay(
                                         searchState.lastClickedIndex = idx; onOpenUpSpace(user.mid, user.uname)
                                     }
                                 }
+                                if (loadingMore || loadMoreErr != null) {
+                                    item(key = "search_user_footer", span = { GridItemSpan(maxLineSpan) }) {
+                                        if (loadMoreErr != null) {
+                                            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(loadMoreErr!!, color = p.warning, fontSize = 13.sp)
+                                                OndaFocusPill("重试加载", active = true) { loadMoreSearch(forceRetry = true) }
+                                            }
+                                        } else {
+                                            OndaFooterLoadMoreBar()
+                                        }
+                                    }
+                                }
                             }
                         }
                         filterTab == SearchFilterTab.LIVE -> {
@@ -609,6 +719,18 @@ fun OndaSearchOverlay(
                                     val mod = if (idx == 0) Modifier.focusRequester(firstResultFocus).focusRequester(cReq) else Modifier.focusRequester(cReq)
                                     SearchVideoResultCard(card, mod) {
                                         searchState.lastClickedIndex = idx; onPlayQueue(liveResults, idx)
+                                    }
+                                }
+                                if (loadingMore || loadMoreErr != null) {
+                                    item(key = "search_live_footer", span = { GridItemSpan(maxLineSpan) }) {
+                                        if (loadMoreErr != null) {
+                                            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(loadMoreErr!!, color = p.warning, fontSize = 13.sp)
+                                                OndaFocusPill("重试加载", active = true) { loadMoreSearch(forceRetry = true) }
+                                            }
+                                        } else {
+                                            OndaFooterLoadMoreBar()
+                                        }
                                     }
                                 }
                             }

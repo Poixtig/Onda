@@ -252,7 +252,8 @@ fun OndaSearchRadarLoader(label: String, modifier: Modifier = Modifier) {
         animationSpec = infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "s2mag"
     )
-    val pink = LocalOndaPalette.current.accent
+    val p = LocalOndaPalette.current
+    val pink = p.accent
     val iceBlue = Color(0xFF54D2FF)
 
     Column(
@@ -288,7 +289,7 @@ fun OndaSearchRadarLoader(label: String, modifier: Modifier = Modifier) {
                 }
             }
         }
-        Text(label, color = Color(0xEBFFFFFF), fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = p.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -303,8 +304,8 @@ fun OndaMediaDetailLoader(label: String, modifier: Modifier = Modifier) {
         animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "m3breath"
     )
-    val pink = LocalOndaPalette.current.accent
-    val violet = Color(0xFFA78BFA)
+    val p = LocalOndaPalette.current
+    val pink = p.accent
 
     Column(
         modifier = modifier,
@@ -331,7 +332,7 @@ fun OndaMediaDetailLoader(label: String, modifier: Modifier = Modifier) {
                         alpha = posterAlpha
                     }
                     .clip(RoundedCornerShape(8.dp))
-                    .background(LocalOndaPalette.current.accent.copy(alpha = 0.15f))
+                    .background(pink.copy(alpha = 0.15f))
                     .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(8.dp))
             )
             // Right translucent violet poster silhouette
@@ -387,19 +388,24 @@ fun OndaMediaDetailLoader(label: String, modifier: Modifier = Modifier) {
                 drawPath(mouth, color = Color(0xFFE4E7ED), style = Stroke(width = 5.2f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
-        Text(label, color = Color(0xEBFFFFFF), fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = p.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
     }
 }
 
 /** Scenario 4: Lightweight overlay / drawer / AI summary loader — mini sakura TV + 3 bouncing dots (+ shimmer bar for AI mode) */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun OndaInlineWaveLoader(label: String, isAiMode: Boolean = false, modifier: Modifier = Modifier) {
+fun OndaInlineWaveLoader(
+    label: String,
+    isAiMode: Boolean = false,
+    modifier: Modifier = Modifier,
+    textColor: Color = LocalOndaPalette.current.textPrimary
+) {
     val inf = rememberInfiniteTransition(label = "inline_wave")
-    val d1 by inf.animateFloat(0f, -5f, infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "d1")
-    val d2 by inf.animateFloat(0f, -5f, infiniteRepeatable(tween(520, delayMillis = 140, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "d2")
-    val d3 by inf.animateFloat(0f, -5f, infiniteRepeatable(tween(520, delayMillis = 280, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "d3")
-    val barShift by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart), label = "bar")
+    val d1 = inf.animateFloat(0f, -5f, infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "d1")
+    val d2 = inf.animateFloat(0f, -5f, infiniteRepeatable(tween(520, delayMillis = 140, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "d2")
+    val d3 = inf.animateFloat(0f, -5f, infiniteRepeatable(tween(520, delayMillis = 280, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "d3")
+    val barShift = inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart), label = "bar")
     val pink = LocalOndaPalette.current.accent
 
     Column(
@@ -409,13 +415,13 @@ fun OndaInlineWaveLoader(label: String, isAiMode: Boolean = false, modifier: Mod
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OndaLittleTvLogo(size = 24.dp, tint = pink)
-            Text(label, color = Color(0xE5FFFFFF), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(label, color = textColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(d1, d2, d3).forEach { dy ->
                     Box(
                         Modifier
                             .size(5.dp)
-                            .graphicsLayer { translationY = dy.dp.toPx() }
+                            .graphicsLayer { translationY = dy.value.dp.toPx() }
                             .clip(RoundedCornerShape(999.dp))
                             .background(pink)
                     )
@@ -434,7 +440,7 @@ fun OndaInlineWaveLoader(label: String, isAiMode: Boolean = false, modifier: Mod
                     Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(0.42f)
-                        .graphicsLayer { translationX = (barShift * 2.2f - 0.6f) * size.width }
+                        .graphicsLayer { translationX = (barShift.value * 2.2f - 0.6f) * size.width }
                         .clip(RoundedCornerShape(999.dp))
                         .background(Brush.horizontalGradient(listOf(Color.Transparent, pink, Color(0xFFFFB2C8), Color.Transparent)))
                 )
@@ -448,11 +454,12 @@ fun OndaInlineWaveLoader(label: String, isAiMode: Boolean = false, modifier: Mod
 @Composable
 fun OndaFooterLoadMoreBar(label: String = "正在加载更多", modifier: Modifier = Modifier) {
     val inf = rememberInfiniteTransition(label = "footer_more")
-    val nodY by inf.animateFloat(0f, -2.5f, infiniteRepeatable(tween(560, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "nod")
-    val a1 by inf.animateFloat(0.25f, 1f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "a1")
-    val a2 by inf.animateFloat(0.25f, 1f, infiniteRepeatable(tween(600, delayMillis = 160), RepeatMode.Reverse), label = "a2")
-    val a3 by inf.animateFloat(0.25f, 1f, infiniteRepeatable(tween(600, delayMillis = 320), RepeatMode.Reverse), label = "a3")
-    val pink = LocalOndaPalette.current.accent
+    val nodY = inf.animateFloat(0f, -2.5f, infiniteRepeatable(tween(560, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "nod")
+    val a1 = inf.animateFloat(0.25f, 1f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "a1")
+    val a2 = inf.animateFloat(0.25f, 1f, infiniteRepeatable(tween(600, delayMillis = 160), RepeatMode.Reverse), label = "a2")
+    val a3 = inf.animateFloat(0.25f, 1f, infiniteRepeatable(tween(600, delayMillis = 320), RepeatMode.Reverse), label = "a3")
+    val p = LocalOndaPalette.current
+    val pink = p.accent
 
     Row(
         modifier = modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -462,13 +469,13 @@ fun OndaFooterLoadMoreBar(label: String = "正在加载更多", modifier: Modifi
         OndaLittleTvLogo(
             size = 18.dp,
             tint = pink,
-            modifier = Modifier.graphicsLayer { translationY = nodY.dp.toPx() }
+            modifier = Modifier.graphicsLayer { translationY = nodY.value.dp.toPx() }
         )
         Spacer(Modifier.width(8.dp))
-        Text(label.trimEnd('.', '…'), color = Color(0xCCFFFFFF), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-        Text(".", color = pink.copy(alpha = a1), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Text(".", color = pink.copy(alpha = a2), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Text(".", color = pink.copy(alpha = a3), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(label.trimEnd('.', '…'), color = p.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        Text(".", color = pink, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.graphicsLayer { alpha = a1.value })
+        Text(".", color = pink, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.graphicsLayer { alpha = a2.value })
+        Text(".", color = pink, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.graphicsLayer { alpha = a3.value })
     }
 }
 

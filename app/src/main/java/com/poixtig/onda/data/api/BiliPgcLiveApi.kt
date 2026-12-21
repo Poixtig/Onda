@@ -53,9 +53,11 @@ private fun parseLiveWatchedCount(o: org.json.JSONObject): Long {
 }
 
 private fun parseLiveLikeCount(o: org.json.JSONObject): Long {
-    return o.optJSONObject("praise_info")?.optLong("num", 0L)
-        ?: o.optJSONObject("like_info")?.optLong("count", 0L)
-        ?: o.optLong("like_count", 0L)
+    val praise = o.optJSONObject("praise_info")?.optLong("num", 0L) ?: 0L
+    if (praise > 0L) return praise
+    val likeInfo = o.optJSONObject("like_info")?.optLong("count", 0L) ?: 0L
+    if (likeInfo > 0L) return likeInfo
+    return o.optLong("like_count", 0L)
 }
 
 suspend fun BiliApiClient.fetchLiveList(parentAreaId: Int = 0, page: Int = 1): Result<List<BiliVideoCard>> = withContext(Dispatchers.IO) {
@@ -127,9 +129,10 @@ suspend fun BiliApiClient.fetchLiveList(parentAreaId: Int = 0, page: Int = 1): R
                         }
                     }
                 }
-                // Always top up with global hot live rooms (parent_area_id=0) so 推荐直播 is always full & supports paging!
+                // Top up with global hot live rooms (parent_area_id=0) so 推荐直播 is always full & supports paging
                 val hotUrl = "https://api.live.bilibili.com/room/v1/Area/getRoomList?parent_area_id=0&area_id=0&page=$page&page_size=24&sort_type=online"
                 httpClient.newCall(liveHeaders(hotUrl)).execute().use { resp ->
+                    if (!resp.isSuccessful && out.isEmpty()) error("HTTP ${resp.code}")
                     if (resp.isSuccessful) {
                         val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data")
                         if (arr != null) {
@@ -189,7 +192,7 @@ suspend fun BiliApiClient.fetchLiveList(parentAreaId: Int = 0, page: Int = 1): R
     }
 }
 
-/** 解析 B 站直播间实时播放流（优先 HLS fmp4/ts，其次 FLV 兜底） */
+/** 解析 B 站直播间实时播放流（FLV http_stream 首选低延迟，HLS http_hls 兜底） */
 
 suspend fun BiliApiClient.fetchLivePlayBundle(roomId: Long, pref: QualityPref = QualityPref.AUTO): Result<List<BiliStreamOption>> = withContext(Dispatchers.IO) {
     ensureBootstrap()
@@ -198,6 +201,7 @@ suspend fun BiliApiClient.fetchLivePlayBundle(roomId: Long, pref: QualityPref = 
             QualityPref.Q_8K, QualityPref.Q_DOLBY, QualityPref.Q_HDR, QualityPref.Q_4K, QualityPref.Q_1080P60, QualityPref.Q_1080P_PLUS -> 10000
             QualityPref.Q_1080P -> 400
             QualityPref.Q_720P -> 250
+            QualityPref.Q_480P, QualityPref.Q_360P -> 150
             else -> 10000
         }
         val url = "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id=$roomId&protocol=0,1&format=0,1,2&codec=0,1&qn=$qn&platform=web&ptype=8"
@@ -211,7 +215,6 @@ suspend fun BiliApiClient.fetchLivePlayBundle(roomId: Long, pref: QualityPref = 
             val streams = data.optJSONObject("playurl_info")?.optJSONObject("playurl")?.optJSONArray("stream")
                 ?: error("暂无可用直播流")
             val out = ArrayList<BiliStreamOption>()
-            // Prefer http_hls (protocol_name == "http_hls") first, then http_stream (flv)
             val protoOrder = listOf("http_stream", "http_hls")
             for (targetProto in protoOrder) {
                 for (si in 0 until streams.length()) {
@@ -231,21 +234,24 @@ suspend fun BiliApiClient.fetchLivePlayBundle(roomId: Long, pref: QualityPref = 
                                 val uo = urlInfos.optJSONObject(ui) ?: continue
                                 val host = uo.optString("host")
                                 val extra = uo.optString("extra")
-                                if (host.isNotBlank() && baseUrl.isNotBlank()) urls.add(host + baseUrl + extra)
+                                val combined = host + baseUrl + extra
+                                if (host.isNotBlank() && baseUrl.isNotBlank() && combined.startsWith("http")) urls.add(combined)
                             }
                             if (urls.isNotEmpty()) {
+                                val ranked = rankCdnUrls(urls.first(), urls.drop(1))
                                 val curQn = cObj.optInt("current_qn", 10000)
+                                val fmtUpper = fmtName.uppercase(java.util.Locale.ROOT)
                                 val lbl = when {
-                                    curQn >= 10000 -> "原画 (${fmtName.uppercase()})"
-                                    curQn >= 400 -> "蓝光 (${fmtName.uppercase()})"
-                                    curQn >= 250 -> "超清 (${fmtName.uppercase()})"
-                                    else -> "高清 (${fmtName.uppercase()})"
+                                    curQn >= 10000 -> "原画 ($fmtUpper)"
+                                    curQn >= 400 -> "蓝光 ($fmtUpper)"
+                                    curQn >= 250 -> "超清 ($fmtUpper)"
+                                    else -> "高清 ($fmtUpper)"
                                 }
                                 out.add(BiliStreamOption(
                                     qn = curQn,
                                     label = lbl,
-                                    videoUrl = urls.first(),
-                                    backupVideoUrls = urls.drop(1),
+                                    videoUrl = ranked.first(),
+                                    backupVideoUrls = ranked.drop(1),
                                     audioUrl = "",
                                     backupAudioUrls = emptyList(),
                                     codecId = if (cObj.optString("codec_name").contains("hevc", true)) 12 else 7,
@@ -262,8 +268,6 @@ suspend fun BiliApiClient.fetchLivePlayBundle(roomId: Long, pref: QualityPref = 
         }
     }
 }
-
-/** 搜索 UP 主 / 用户 */
 
 private fun BiliApiClient.parsePgcEpArray(arr: org.json.JSONArray?, excludeTrailers: Boolean = false): List<BiliPgcEpisode> {
     if (arr == null) return emptyList()
@@ -297,12 +301,13 @@ private fun BiliApiClient.parsePgcEpArray(arr: org.json.JSONArray?, excludeTrail
             title = title,
             longTitle = e.optString("long_title"),
             badge = badge,
-            coverUrl = e.optString("cover").fixHttps(), durationSec = e.optLong("duration", 0L).let { if (it > 86400L) it / 1000L else it }
+            coverUrl = e.optString("cover").fixHttps(),
+            // Bilibili PGC episode duration is reported in ms; convert values above 5h (18,000s) to seconds.
+            durationSec = e.optLong("duration", 0L).let { if (it > 18_000L) it / 1000L else it }
         ))
     }
     return out
 }
-
 
 suspend fun BiliApiClient.fetchPgcSeason(seasonId: Long): Result<BiliPgcSeasonDetail> = withContext(Dispatchers.IO) {
     ensureBootstrap()
@@ -372,7 +377,7 @@ suspend fun BiliApiClient.fetchPgcSeason(seasonId: Long): Result<BiliPgcSeasonDe
                 title = res.optString("title"),
                 coverUrl = res.optString("cover").fixHttps(),
                 evaluate = res.optString("evaluate"),
-                score = if (rating > 0.1) "%.1f分".format(rating) else "",
+                score = if (rating > 0.1) "%.1f分".format(java.util.Locale.US, rating) else "",
                 statusText = newEpDesc,
                 episodes = mainEps.ifEmpty { sections.firstOrNull()?.episodes.orEmpty() },
                 sections = sections,
@@ -385,7 +390,6 @@ suspend fun BiliApiClient.fetchPgcSeason(seasonId: Long): Result<BiliPgcSeasonDe
         }
     }
 }
-
 
 suspend fun BiliApiClient.fetchPgcPlayBundle(epId: Long, cid: Long, pref: QualityPref, codecPref: CodecPref): Result<BiliPlayBundle> = withContext(Dispatchers.IO) {
     ensureBootstrap()
@@ -414,9 +418,10 @@ suspend fun BiliApiClient.fetchPgcPlayBundle(epId: Long, cid: Long, pref: Qualit
                         val bw = a.optLong("bandwidth", 0L)
                         val u = a.optString("baseUrl").ifBlank { a.optString("base_url") }
                         if (u.isNotBlank() && bw > bestAudioBw) {
-                            bestAudioBw = bw
                             val ranked = rankCdnUrls(u, jsonStrList(a.optJSONArray("backupUrl") ?: a.optJSONArray("backup_url")))
-                            bestAudioUrl = ranked.first()
+                            val first = ranked.firstOrNull() ?: continue
+                            bestAudioBw = bw
+                            bestAudioUrl = first
                             bestAudioBackups = ranked.drop(1)
                         }
                     }
@@ -447,12 +452,15 @@ suspend fun BiliApiClient.fetchPgcPlayBundle(epId: Long, cid: Long, pref: Qualit
                     val rawV = chosen.optString("baseUrl").ifBlank { chosen.optString("base_url") }
                     if (rawV.isBlank()) continue
                     val rankedV = rankCdnUrls(rawV, jsonStrList(chosen.optJSONArray("backupUrl") ?: chosen.optJSONArray("backup_url")))
+                    val firstV = rankedV.firstOrNull() ?: continue
                     val altRaw = alt?.let { it.optString("baseUrl").ifBlank { it.optString("base_url") } }.orEmpty()
-                    val altBest = if (altRaw.isNotBlank()) rankCdnUrls(altRaw, jsonStrList(alt?.optJSONArray("backupUrl") ?: alt?.optJSONArray("backup_url"))).first() else ""
+                    val altBest = if (altRaw.isNotBlank()) {
+                        rankCdnUrls(altRaw, jsonStrList(alt?.optJSONArray("backupUrl") ?: alt?.optJSONArray("backup_url"))).firstOrNull().orEmpty()
+                    } else ""
                     out.add(BiliStreamOption(
                         qn = qId,
                         label = qnLabel(qId),
-                        videoUrl = rankedV.first(),
+                        videoUrl = firstV,
                         backupVideoUrls = rankedV.drop(1),
                         audioUrl = bestAudioUrl,
                         backupAudioUrls = bestAudioBackups,
@@ -469,7 +477,7 @@ suspend fun BiliApiClient.fetchPgcPlayBundle(epId: Long, cid: Long, pref: Qualit
             if (out.isEmpty()) {
                 val durl = data.optJSONArray("durl")?.optJSONObject(0)
                 val u = durl?.optString("url").orEmpty()
-                if (u.isNotBlank()) {
+                if (u.startsWith("http")) {
                     out.add(BiliStreamOption(80, "PGC MP4", u, emptyList(), "", emptyList(), 7, isDurlFallback = true))
                 }
             }
@@ -479,7 +487,7 @@ suspend fun BiliApiClient.fetchPgcPlayBundle(epId: Long, cid: Long, pref: Qualit
             if (clips != null) {
                 for (ci in 0 until clips.length()) {
                     val c = clips.optJSONObject(ci) ?: continue
-                    val ct = c.optString("clipType").uppercase()
+                    val ct = c.optString("clipType").uppercase(java.util.Locale.ROOT)
                     val stMs = c.optLong("start", 0L) * 1000L
                     val enMs = c.optLong("end", 0L) * 1000L
                     if (enMs > stMs) {
@@ -489,7 +497,7 @@ suspend fun BiliApiClient.fetchPgcPlayBundle(epId: Long, cid: Long, pref: Qualit
                 }
             }
             OndaDiagnostics.log("Player", "PGC PlayUrl ok epId=$epId streams=${out.size} op=${opS/1000}-${opE/1000}s ed=${edS/1000}-${edE/1000}s")
-            if (out.isNotEmpty()) appendLockedQualities(data, out)
+            appendLockedQualities(data, out)
             BiliPlayBundle(out, 0L, opS, opE, edS, edE)
         }
     }
@@ -497,9 +505,7 @@ suspend fun BiliApiClient.fetchPgcPlayBundle(epId: Long, cid: Long, pref: Qualit
 
 private val pgcConditionsCache = java.util.concurrent.ConcurrentHashMap<Int, List<BiliPgcFilterGroup>>()
 
-
 fun BiliApiClient.getCachedPgcConditions(seasonType: Int): List<BiliPgcFilterGroup>? = pgcConditionsCache[seasonType]
-
 
 suspend fun BiliApiClient.fetchPgcConditions(seasonType: Int): Result<List<BiliPgcFilterGroup>> = withContext(Dispatchers.IO) {
     pgcConditionsCache[seasonType]?.let { if (it.isNotEmpty()) return@withContext Result.success(it) }
@@ -525,20 +531,21 @@ suspend fun BiliApiClient.fetchPgcConditions(seasonType: Int): Result<List<BiliP
                 }
                 if (opts.size > 1) out.add(BiliPgcFilterGroup(field, o.optString("name"), opts))
             }
-            out.take(4)
+            val result = out.take(4)
+            if (result.isNotEmpty()) pgcConditionsCache[seasonType] = result
+            result
         }
     }
 }
-
 
 suspend fun BiliApiClient.fetchPgcIndex(seasonType: Int, page: Int = 1, filters: Map<String, String> = emptyMap(), order: String = "2"): Result<List<BiliPgcSearchItem>> = withContext(Dispatchers.IO) {
     ensureBootstrap()
     runCatching {
         val extra = filters.entries
             .filter { it.value.isNotBlank() && it.value != "-1" }
-            .joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }
+            .joinToString("&") { "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}" }
         val extraPart = if (extra.isNotBlank()) "&$extra" else ""
-        val url = "https://api.bilibili.com/pgc/season/index/result?st=$seasonType&season_type=$seasonType&type=1&order=$order&page=$page&pagesize=20$extraPart"
+        val url = "https://api.bilibili.com/pgc/season/index/result?st=$seasonType&season_type=$seasonType&type=1&order=${URLEncoder.encode(order, "UTF-8")}&page=$page&pagesize=20$extraPart"
         httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val arr = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("list") ?: return@use emptyList()
@@ -563,7 +570,6 @@ suspend fun BiliApiClient.fetchPgcIndex(seasonType: Int, page: Int = 1, filters:
         }
     }
 }
-
 
 suspend fun BiliApiClient.fetchPgcRank(seasonType: Int): Result<List<BiliPgcSearchItem>> = withContext(Dispatchers.IO) {
     ensureBootstrap()
@@ -593,7 +599,6 @@ suspend fun BiliApiClient.fetchPgcRank(seasonType: Int): Result<List<BiliPgcSear
         }
     }
 }
-
 
 suspend fun BiliApiClient.fetchPgcTimeline(): Result<List<BiliPgcSearchItem>> = withContext(Dispatchers.IO) {
     ensureBootstrap()

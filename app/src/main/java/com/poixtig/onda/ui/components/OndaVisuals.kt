@@ -20,11 +20,14 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
 import com.poixtig.onda.ui.theme.LocalOndaPalette
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private val PUB_DATE_MD_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd", Locale.US)
+private val PUB_DATE_YMD_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
 
 fun formatPubDate(sec: Long): String {
     if (sec <= 0L) return ""
@@ -37,10 +40,11 @@ fun formatPubDate(sec: Long): String {
         diff < 172800L -> "昨天"
         diff < 604800L -> "${diff / 86400L}天前"
         else -> runCatching {
-            val nowCal = Calendar.getInstance()
-            val tCal = Calendar.getInstance().apply { timeInMillis = sec * 1000L }
-            val pattern = if (nowCal.get(Calendar.YEAR) == tCal.get(Calendar.YEAR)) "MM-dd" else "yyyy-MM-dd"
-            SimpleDateFormat(pattern, Locale.CHINA).format(Date(sec * 1000L))
+            val zone = ZoneId.systemDefault()
+            val nowYear = ZonedDateTime.ofInstant(Instant.ofEpochSecond(nowSec), zone).year
+            val dt = ZonedDateTime.ofInstant(Instant.ofEpochSecond(sec), zone)
+            val fmt = if (dt.year == nowYear) PUB_DATE_MD_FMT else PUB_DATE_YMD_FMT
+            dt.format(fmt)
         }.getOrDefault("")
     }
 }
@@ -48,8 +52,8 @@ fun formatPubDate(sec: Long): String {
 
 fun formatOndaStatCount(count: Long): String = when {
     count <= 0L -> ""
-    count >= 100_000_000L -> "%.1f亿".format(count / 100_000_000f)
-    count >= 10_000L -> "%.1f万".format(count / 10_000f)
+    count >= 100_000_000L -> String.format(Locale.US, "%.1f亿", count / 100_000_000.0)
+    count >= 10_000L -> String.format(Locale.US, "%.1f万", count / 10_000.0)
     else -> count.toString()
 }
 
@@ -58,7 +62,7 @@ fun formatOndaDuration(sec: Long): String {
     val h = sec / 3600L
     val m = (sec % 3600L) / 60L
     val s = sec % 60L
-    return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    return if (h > 0L) String.format(Locale.US, "%d:%02d:%02d", h, m, s) else String.format(Locale.US, "%02d:%02d", m, s)
 }
 
 /** Bilibili-style bottom stat bar for video cards: [PlayIcon count] [DanmakuIcon count] ... [Duration] */

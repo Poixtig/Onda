@@ -89,7 +89,6 @@ fun Modifier.tvOsGlassSurface(
                         glint.animateTo(1.5f, androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                     }
                 }
-                val gp = glint.value
                 Modifier.drawWithCache {
                     val topSheen = Brush.verticalGradient(
                         colors = listOf(
@@ -102,7 +101,7 @@ fun Modifier.tvOsGlassSurface(
                     val bottomCaustic = Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color.White.copy(alpha = if (dark) 0.06f else 0.06f)
+                            Color.White.copy(alpha = 0.06f)
                         ),
                         startY = (size.height * 0.78f).coerceAtLeast(0f),
                         endY = size.height
@@ -110,12 +109,13 @@ fun Modifier.tvOsGlassSurface(
                     onDrawBehind {
                         drawRect(brush = topSheen)
                         drawRect(brush = bottomCaustic)
+                        val gp = glint.value
                         if (focused && gp > -0.45f && gp < 1.45f) {
                             val cx = size.width * gp
                             val sweep = Brush.linearGradient(
                                 colors = listOf(Color.Transparent, Color(0x30FFFFFF), Color.Transparent),
-                                start = androidx.compose.ui.geometry.Offset(cx - size.height * 0.7f, 0f),
-                                end = androidx.compose.ui.geometry.Offset(cx + size.height * 0.7f, size.height)
+                                start = Offset(cx - size.height * 0.7f, 0f),
+                                end = Offset(cx + size.height * 0.7f, size.height)
                             )
                             drawRect(brush = sweep)
                         }
@@ -133,15 +133,16 @@ fun Modifier.tvOsGlassSurface(
  *   hundreds of off-screen covers are never decoded, then glides smoothly with FastOutSlowIn.
  * - For shallow positions, glides smoothly with FastOutSlowIn deceleration instead of snapping.
  */
-suspend fun LazyGridState.smoothScrollToTop() {
+suspend fun LazyGridState.smoothScrollToTop(columns: Int = 4) {
     if (firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0) return
+    val safeCols = columns.coerceAtLeast(1).toFloat()
     val rowHeightPx = layoutInfo.visibleItemsInfo.firstOrNull()?.size?.height?.toFloat()?.coerceAtLeast(140f) ?: 220f
     if (firstVisibleItemIndex > 12) {
         scrollToItem(8, 0)
         animateScrollBy(-(rowHeightPx * 2.4f), tween(durationMillis = 270, easing = FastOutSlowInEasing))
         if (firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0) scrollToItem(0, 0)
     } else {
-        val approxRows = (firstVisibleItemIndex / 4f).coerceAtLeast(0.5f)
+        val approxRows = (firstVisibleItemIndex / safeCols).coerceAtLeast(0.5f)
         val distPx = (approxRows * rowHeightPx + firstVisibleItemScrollOffset).coerceIn(180f, rowHeightPx * 3.5f)
         animateScrollBy(-distPx, tween(durationMillis = 230, easing = FastOutSlowInEasing))
         if (firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0) scrollToItem(0, 0)
@@ -151,16 +152,18 @@ suspend fun LazyGridState.smoothScrollToTop() {
 
 @Composable
 fun Modifier.ondaLiquidGlassBackdrop(active: Boolean): Modifier {
-    val dimAlpha by androidx.compose.animation.core.animateFloatAsState(
+    val dimAlpha = animateFloatAsState(
         targetValue = if (active) 0.42f else 0f,
-        animationSpec = androidx.compose.animation.core.tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        animationSpec = tween(160, easing = FastOutSlowInEasing),
         label = "lg_dim"
     )
-    if (dimAlpha <= 0.01f) return this
     return this.drawWithCache {
         onDrawWithContent {
             drawContent()
-            drawRect(Color(0xFF0D1017).copy(alpha = dimAlpha))
+            val a = dimAlpha.value
+            if (a > 0.01f) {
+                drawRect(Color(0xFF0D1017).copy(alpha = a))
+            }
         }
     }
 }

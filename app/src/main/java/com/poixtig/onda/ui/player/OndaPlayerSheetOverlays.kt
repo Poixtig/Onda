@@ -73,8 +73,11 @@ internal fun OndaPlayerSheetOverlays(
                 scope.launch {
                     app.apiClient.coinVideo(aidNow, mult, selLike)
                         .onSuccess { msg ->
-                            ui.coinCount = (ui.coinCount + mult).coerceAtMost(2)
-                            if (selLike) ui.liked = true
+                            val curAid = ui.detail?.aid ?: ui.curCard?.aid ?: 0L
+                            if (curAid == aidNow) {
+                                ui.coinCount = (ui.coinCount + mult).coerceAtMost(2)
+                                if (selLike) ui.liked = true
+                            }
                             ui.showToast(msg)
                         }
                         .onFailure { ui.showToast(it.message ?: "投币失败") }
@@ -91,7 +94,8 @@ internal fun OndaPlayerSheetOverlays(
             aid = aidNow,
             onSaved = { isFavNow, msg ->
                 ui.favDialogOpen = false
-                ui.favoured = isFavNow
+                val curAid = ui.detail?.aid ?: ui.curCard?.aid ?: 0L
+                if (curAid == aidNow) ui.favoured = isFavNow
                 ui.showToast(msg)
             },
             onDismiss = { ui.favDialogOpen = false }
@@ -136,7 +140,7 @@ internal fun OndaPlayerSheetOverlays(
                                 .onFocusChanged { f = it.isFocused }
                                 .focusable()
                                 .onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                         ui.activeEpIdx = pIdx
                                         ui.pagePickerOpen = false
                                         runCatching { ui.rootFocus.requestFocus() }
@@ -184,7 +188,7 @@ internal fun OndaPlayerSheetOverlays(
                 if (runCatching { colFocus.requestFocus(); true }.getOrDefault(false)) return@LaunchedEffect
             }
         }
-        BackHandler(enabled = true) { ui.collectionSheetOpen = false; runCatching { ui.rootFocus.requestFocus() } }
+        BackHandler(enabled = !isBackgrounded) { ui.collectionSheetOpen = false; runCatching { ui.rootFocus.requestFocus() } }
         Box(Modifier.fillMaxSize().background(Color(0xCC0A0C12)), contentAlignment = Alignment.Center) {
             Column(
                 Modifier.fillMaxWidth(0.76f).fillMaxHeight(0.80f)
@@ -222,7 +226,7 @@ internal fun OndaPlayerSheetOverlays(
                                 .onFocusChanged { f = it.isFocused }
                                 .focusable()
                                 .onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                         ui.queue = eps
                                         ui.currentIdx = eIdx
                                         ui.activeEpIdx = 0
@@ -248,10 +252,8 @@ internal fun OndaPlayerSheetOverlays(
                                     )
                                 }
                                 if (epCard.durationSec > 0L) {
-                                    val dm = epCard.durationSec / 60L
-                                    val ds = epCard.durationSec % 60L
                                     Text(
-                                        String.format("%02d:%02d", dm, ds),
+                                        formatTime(epCard.durationSec * 1000L),
                                         color = Color(0xFFE4E7ED),
                                         fontSize = 12.sp,
                                         modifier = Modifier.align(Alignment.BottomEnd)
@@ -273,7 +275,7 @@ internal fun OndaPlayerSheetOverlays(
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (epCard.viewCount > 0L) {
-                                        val vText = if (epCard.viewCount >= 10_000L) String.format("%.1f万播放", epCard.viewCount / 10_000.0) else "${epCard.viewCount}播放"
+                                        val vText = if (epCard.viewCount >= 10_000L) String.format(java.util.Locale.US, "%.1f万播放", epCard.viewCount / 10_000.0) else "${epCard.viewCount}播放"
                                         Text(vText, color = if (f) Color(0xE6FFFFFF) else Color(0x99FFFFFF), fontSize = 12.sp)
                                     }
                                     if (isCur) {
@@ -305,8 +307,15 @@ internal fun OndaPlayerSheetOverlays(
     if (ui.chapterSheetOpen && ui.chapters.isNotEmpty()) {
         val curSecNow = ui.currentPosMs / 1000L
         val curChIdx = ui.chapters.indexOfLast { curSecNow >= it.fromSec }.coerceAtLeast(0)
+        val chListState = rememberLazyListState(initialFirstVisibleItemIndex = (curChIdx - 2).coerceAtLeast(0))
         val chFocus = remember(curChIdx) { FocusRequester() }
-        LaunchedEffect(ui.chapterSheetOpen, curChIdx) { delay(50); runCatching { chFocus.requestFocus() } }
+        LaunchedEffect(ui.chapterSheetOpen, curChIdx) {
+            runCatching { chListState.scrollToItem((curChIdx - 2).coerceAtLeast(0)) }
+            repeat(12) {
+                delay(30)
+                if (runCatching { chFocus.requestFocus(); true }.getOrDefault(false)) return@LaunchedEffect
+            }
+        }
         BackHandler(enabled = !isBackgrounded) { ui.chapterSheetOpen = false; runCatching { ui.rootFocus.requestFocus() } }
         Box(Modifier.fillMaxSize().background(Color(0xCC0A0C12)), contentAlignment = Alignment.Center) {
             Column(
@@ -320,8 +329,8 @@ internal fun OndaPlayerSheetOverlays(
                     Text("视频章节看点 (${ui.chapters.size})", color = Color(0xFFE4E7ED), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     OndaFocusPill("关闭") { ui.chapterSheetOpen = false; runCatching { ui.rootFocus.requestFocus() } }
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                    items(ui.chapters.size) { idx ->
+                LazyColumn(state = chListState, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                    items(ui.chapters.size, key = { idx -> "ch_${ui.chapters[idx].fromSec}_$idx" }) { idx ->
                         val ch = ui.chapters[idx]
                         val isCur = idx == curChIdx
                         var f by remember { mutableStateOf(false) }
@@ -333,11 +342,12 @@ internal fun OndaPlayerSheetOverlays(
                                 .onFocusChanged { f = it.isFocused }
                                 .focusable()
                                 .onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                         val targetMs = ch.fromSec * 1000L
                                         playerHost.seekTo(targetMs)
                                         ui.currentPosMs = targetMs
-                                        playerHost.exoPlayer.playWhenReady = true
+                                        playerHost.setPlaying(true)
+                                        ui.danmakuViewRef?.syncClock(targetMs, true, playerHost.state.value.playbackSpeed)
                                         ui.chapterSheetOpen = false
                                         ui.showToast("已跳转至：${ch.title}")
                                         runCatching { ui.rootFocus.requestFocus() }
@@ -402,11 +412,16 @@ internal fun OndaPlayerSheetOverlays(
                             Text(ui.aiSummary!!.errorHint!!, color = Color(0xCCFFFFFF), fontSize = 14.sp)
                         }
                     }
-                    ui.aiSummary != null -> {
+                    !hasAiContent -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("该视频暂无可用的 AI 解读内容", color = Color(0xCCFFFFFF), fontSize = 14.sp)
+                        }
+                    }
+                    else -> {
                         val sum = ui.aiSummary!!
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
                             if (sum.summary.isNotBlank()) {
-                                item {
+                                item(key = "ai_summary_head") {
                                     var sumF by remember { mutableStateOf(false) }
                                     Text(
                                         sum.summary,
@@ -423,7 +438,7 @@ internal fun OndaPlayerSheetOverlays(
                                     )
                                 }
                             }
-                            items(sum.points.size) { idx ->
+                            items(sum.points.size, key = { idx -> "ai_pt_${sum.points[idx].timestampSec}_$idx" }) { idx ->
                                 val pt = sum.points[idx]
                                 var f by remember { mutableStateOf(false) }
                                 Row(
@@ -433,11 +448,12 @@ internal fun OndaPlayerSheetOverlays(
                                         .onFocusChanged { f = it.isFocused }
                                         .focusable()
                                         .onPreviewKeyEvent { ev ->
-                                            if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                                            if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                                 val targetMs = pt.timestampSec * 1000L
                                                 playerHost.seekTo(targetMs)
                                                 ui.currentPosMs = targetMs
-                                                playerHost.exoPlayer.playWhenReady = true
+                                                playerHost.setPlaying(true)
+                                                ui.danmakuViewRef?.syncClock(targetMs, true, playerHost.state.value.playbackSpeed)
                                                 ui.aiSummaryOpen = false
                                                 ui.showToast("已空降至 ${formatTime(targetMs)}")
                                                 runCatching { ui.rootFocus.requestFocus() }

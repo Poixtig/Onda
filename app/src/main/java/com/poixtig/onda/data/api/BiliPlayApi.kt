@@ -184,9 +184,10 @@ suspend fun BiliApiClient.fetchPlayBundle(
                         val bw = a.optLong("bandwidth", 0L)
                         val u = a.optString("baseUrl").ifBlank { a.optString("base_url") }
                         if (u.isNotBlank() && bw > bestAudioBw) {
-                            bestAudioBw = bw
                             val ranked = rankCdnUrls(u, jsonStrList(a.optJSONArray("backupUrl") ?: a.optJSONArray("backup_url")))
-                            bestAudioUrl = ranked.first()
+                            val first = ranked.firstOrNull() ?: continue
+                            bestAudioBw = bw
+                            bestAudioUrl = first
                             bestAudioBackups = ranked.drop(1)
                         }
                     }
@@ -199,9 +200,12 @@ suspend fun BiliApiClient.fetchPlayBundle(
                     val hiUrl = hiAudioObj.optString("baseUrl").ifBlank { hiAudioObj.optString("base_url") }
                     if (hiUrl.isNotBlank()) {
                         val rankedHi = rankCdnUrls(hiUrl, jsonStrList(hiAudioObj.optJSONArray("backupUrl") ?: hiAudioObj.optJSONArray("backup_url")))
-                        val prevBest = bestAudioUrl
-                        bestAudioUrl = rankedHi.first()
-                        bestAudioBackups = rankedHi.drop(1) + listOfNotNull(prevBest.takeIf { it.isNotBlank() }) + bestAudioBackups
+                        val firstHi = rankedHi.firstOrNull()
+                        if (firstHi != null) {
+                            val prevBest = bestAudioUrl
+                            bestAudioUrl = firstHi
+                            bestAudioBackups = rankedHi.drop(1) + listOfNotNull(prevBest.takeIf { it.isNotBlank() }) + bestAudioBackups
+                        }
                     }
                 }
                 val videos = dash.optJSONArray("video")
@@ -231,12 +235,15 @@ suspend fun BiliApiClient.fetchPlayBundle(
                     val rawV = chosen.optString("baseUrl").ifBlank { chosen.optString("base_url") }
                     if (rawV.isBlank()) continue
                     val rankedV = rankCdnUrls(rawV, jsonStrList(chosen.optJSONArray("backupUrl") ?: chosen.optJSONArray("backup_url")))
+                    val firstV = rankedV.firstOrNull() ?: continue
                     val altRaw = alt?.let { it.optString("baseUrl").ifBlank { it.optString("base_url") } }.orEmpty()
-                    val altBest = if (altRaw.isNotBlank()) rankCdnUrls(altRaw, jsonStrList(alt?.optJSONArray("backupUrl") ?: alt?.optJSONArray("backup_url"))).first() else ""
+                    val altBest = if (altRaw.isNotBlank()) {
+                        rankCdnUrls(altRaw, jsonStrList(alt?.optJSONArray("backupUrl") ?: alt?.optJSONArray("backup_url"))).firstOrNull().orEmpty()
+                    } else ""
                     out.add(BiliStreamOption(
                         qn = qn,
                         label = qnLabel(qn),
-                        videoUrl = rankedV.first(),
+                        videoUrl = firstV,
                         backupVideoUrls = rankedV.drop(1),
                         audioUrl = bestAudioUrl,
                         backupAudioUrls = bestAudioBackups,
@@ -253,13 +260,13 @@ suspend fun BiliApiClient.fetchPlayBundle(
             if (out.isEmpty()) {
                 val durl = data.optJSONArray("durl")?.optJSONObject(0)
                 val u = durl?.optString("url").orEmpty()
-                if (u.isNotBlank()) {
+                if (u.startsWith("http")) {
                     out.add(BiliStreamOption(80, "标清 MP4", u, emptyList(), "", emptyList(), 7, isDurlFallback = true))
                 }
             }
             if (out.isEmpty()) error("未解析到可用音视频流")
             OndaDiagnostics.log("Player", "PlayUrl ok bvid=$bvid cid=$cid streams=${out.size} resumeMs=$resumeMs")
-            if (out.isNotEmpty()) appendLockedQualities(data, out)
+            appendLockedQualities(data, out)
             BiliPlayBundle(out, resumeMs)
         }
     }
@@ -268,7 +275,7 @@ suspend fun BiliApiClient.fetchPlayBundle(
 
 suspend fun BiliApiClient.reportHeartbeat(aid: Long, cid: Long, playedSec: Long) = withContext(Dispatchers.IO) {
     val st = prefs.settings.value
-    if (!st.isLoggedIn || aid <= 0L || cid <= 0L) return@withContext
+    if (!st.isLoggedIn || st.biliJct.isBlank() || aid <= 0L || cid <= 0L) return@withContext
     runCatching {
         val form = FormBody.Builder()
             .add("aid", aid.toString())
@@ -288,6 +295,7 @@ suspend fun BiliApiClient.fetchPlayDurlFallback(bvid: String, cid: Long): BiliSt
         val q = BiliWbiSigner.signQuery(mapOf("bvid" to bvid, "cid" to cid.toString(), "qn" to "64", "fnval" to "1", "platform" to "html5"))
         val url = "https://api.bilibili.com/x/player/wbi/playurl?$q"
         httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
             val durl = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("durl")?.optJSONObject(0)
             val u = durl?.optString("url").orEmpty()
             if (u.startsWith("http")) {

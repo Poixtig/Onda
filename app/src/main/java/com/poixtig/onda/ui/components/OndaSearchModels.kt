@@ -60,19 +60,31 @@ private fun charToT9Digit(c: Char): Char = when (c.lowercaseChar()) {
     else -> c
 }
 
+private val T9_SYLLABLE_PAIRS: List<Pair<String, String>> by lazy {
+    T9_PINYIN_SYLLABLES.map { syl ->
+        val code = buildString(syl.length) {
+            for (c in syl) append(charToT9Digit(c))
+        }
+        syl to code
+    }
+}
+
 private val T9_SYLLABLE_CODES: Map<String, List<String>> by lazy {
-    T9_PINYIN_SYLLABLES.groupBy { syl -> syl.map(::charToT9Digit).joinToString("") }
+    T9_SYLLABLE_PAIRS.groupBy({ it.second }, { it.first })
 }
 
 internal fun decodeT9PinyinCandidates(digits: String, limit: Int = 5): List<String> {
     if (digits.isBlank() || digits.any { it !in '2'..'9' }) return emptyList()
+    val maxCollect = limit * 3
     val results = LinkedHashSet<String>()
+    val deadPos = BooleanArray(digits.length + 1)
     fun dfs(pos: Int, acc: String) {
-        if (results.size >= limit * 3) return
+        if (results.size >= maxCollect || deadPos[pos]) return
         if (pos == digits.length) {
             results.add(acc)
             return
         }
+        val before = results.size
         val maxLen = minOf(6, digits.length - pos)
         for (len in maxLen downTo 1) {
             val sub = digits.substring(pos, pos + len)
@@ -86,18 +98,26 @@ internal fun decodeT9PinyinCandidates(digits: String, limit: Int = 5): List<Stri
         // Prefix match at the tail so partial typing (e.g. "fa" -> "32") still yields live suggestions
         if (results.isEmpty() && pos < digits.length) {
             val rem = digits.substring(pos)
-            val prefMatches = T9_PINYIN_SYLLABLES.filter { syl ->
-                val code = syl.map(::charToT9Digit).joinToString("")
-                code.startsWith(rem)
-            }.take(3)
+            val prefMatches = ArrayList<String>(3)
+            for ((syl, code) in T9_SYLLABLE_PAIRS) {
+                if (code.startsWith(rem)) {
+                    prefMatches.add(syl)
+                    if (prefMatches.size >= 3) break
+                }
+            }
             if (prefMatches.isNotEmpty()) {
                 for (m in prefMatches) results.add(acc + m.take(rem.length))
             } else if (acc.isNotEmpty()) {
-                val fallback = digits.substring(pos).map { d ->
-                    when (d) { '2'->'a';'3'->'d';'4'->'g';'5'->'j';'6'->'m';'7'->'p';'8'->'t';else->'w' }
-                }.joinToString("")
+                val fallback = buildString(rem.length) {
+                    for (d in rem) {
+                        append(when (d) { '2'->'a';'3'->'d';'4'->'g';'5'->'j';'6'->'m';'7'->'p';'8'->'t';else->'w' })
+                    }
+                }
                 results.add(acc + fallback)
             }
+        }
+        if (acc.isNotEmpty() && results.size == before && results.size < maxCollect) {
+            deadPos[pos] = true
         }
     }
     dfs(0, "")

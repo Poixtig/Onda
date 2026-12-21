@@ -78,7 +78,7 @@ fun OndaHomeScreen(
     val p = LocalOndaPalette.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val tabRequesters = remember { HomeTab.values().map { FocusRequester() } }
+    val tabRequesters = remember { HomeTab.entries.map { FocusRequester() } }
     val avatarFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
     val settingsFocus = remember { FocusRequester() }
@@ -111,7 +111,7 @@ fun OndaHomeScreen(
         jumpTopJob?.cancel()
         jumpTopJob = scope.launch {
             runCatching { homeState.gridState.smoothScrollToTop() }
-            val idx = HomeTab.values().indexOf(homeState.activeTab).coerceAtLeast(0)
+            val idx = HomeTab.entries.indexOf(homeState.activeTab).coerceAtLeast(0)
             runCatching { tabRequesters[idx].requestFocus() }
             launch {
                 navLandingPulse.snapTo(0f)
@@ -123,7 +123,7 @@ fun OndaHomeScreen(
     }
 
     LaunchedEffect(Unit) {
-        val curKey = homeState.buildCacheKey(settings.isLoggedIn)
+        val curKey = homeState.buildCacheKey(settings.isLoggedIn, settings.dedeUserId)
         val total = if (isPosterGrid) homeState.pgcItems.size else homeState.items.size
         val targetIdx = homeState.lastClickedIndexByTab[curKey] ?: homeState.lastClickedIndex
         if (targetIdx in 0 until total) {
@@ -143,7 +143,8 @@ fun OndaHomeScreen(
             }
         } else if (total == 0) {
             delay(70)
-            runCatching { tabRequesters[0].requestFocus() }
+            val activeIdx = HomeTab.entries.indexOf(homeState.activeTab).coerceAtLeast(0)
+            runCatching { tabRequesters[activeIdx].requestFocus() }
         }
     }
 
@@ -162,7 +163,7 @@ fun OndaHomeScreen(
         }
     }
 
-    LaunchedEffect(homeState.activeTab, homeState.activeMineSub, settings.isLoggedIn) {
+    LaunchedEffect(homeState.activeTab, homeState.activeMineSub, settings.isLoggedIn, settings.dedeUserId) {
         if (homeState.activeTab == HomeTab.MINE && homeState.activeMineSub == MineSubTab.FAV && settings.isLoggedIn) {
             app.apiClient.fetchUserFavFolders().onSuccess { folders ->
                 homeState.favFolders = folders
@@ -173,8 +174,9 @@ fun OndaHomeScreen(
         }
     }
 
-    val cacheKey = homeState.buildCacheKey(settings.isLoggedIn)
+    val cacheKey = homeState.buildCacheKey(settings.isLoggedIn, settings.dedeUserId)
     val currentKey = "$cacheKey|${homeState.refreshNonce}"
+    val latestCurrentKey by rememberUpdatedState(currentKey)
 
     fun supportsPaging(): Boolean = when (homeState.activeTab) {
         HomeTab.HOME -> homeState.activeHomeSub == HomeSubTab.RECOMMEND || homeState.activeHomeSub == HomeSubTab.POPULAR || homeState.activeHomeSub == HomeSubTab.DYNAMIC
@@ -183,17 +185,33 @@ fun OndaHomeScreen(
         HomeTab.MINE -> homeState.activeMineSub == MineSubTab.HISTORY || homeState.activeMineSub == MineSubTab.FAV || homeState.activeMineSub == MineSubTab.FOLLOW_BANGUMI || homeState.activeMineSub == MineSubTab.FOLLOW_CINEMA
     }
 
-    var primaryFetchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    var loadMoreJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val primaryFetchJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val loadMoreJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val fetchGenRef = remember { java.util.concurrent.atomic.AtomicInteger(0) }
 
     fun fetchPage(page: Int, isLoadMore: Boolean) {
         val targetKey = currentKey
         val targetCacheKey = cacheKey
+        val reqTab = homeState.activeTab
+        val reqHomeSub = homeState.activeHomeSub
+        val reqMineSub = homeState.activeMineSub
+        val reqPgcSub = homeState.activePgcSub
+        val reqPartition = homeState.activePartition
+        val reqLiveArea = homeState.activeLiveArea
+        val reqPgcFilters = homeState.pgcFilters
+        val reqPgcOrder = homeState.pgcOrder
+        val reqFavId = homeState.activeFavId
+        val reqIsPoster = isPosterGrid
+        val reqLoggedIn = settings.isLoggedIn
+        val reqUserId = settings.dedeUserId
+        val reqSupportsPaging = supportsPaging()
+        val reqGen = fetchGenRef.incrementAndGet()
+
         if (isLoadMore) {
-            loadMoreJob?.cancel()
+            loadMoreJob[0]?.cancel()
         } else {
-            primaryFetchJob?.cancel()
-            loadMoreJob?.cancel()
+            primaryFetchJob[0]?.cancel()
+            loadMoreJob[0]?.cancel()
         }
         val launched = scope.launch {
             if (isLoadMore) homeState.loadingMore = true
@@ -202,21 +220,21 @@ fun OndaHomeScreen(
                 homeState.errorMsg = null
             }
             try {
-                if (isPosterGrid) {
-                    val res: Result<List<BiliPgcSearchItem>> = when (homeState.activeTab) {
-                        HomeTab.PGC -> when (homeState.activePgcSub) {
+                if (reqIsPoster) {
+                    val res: Result<List<BiliPgcSearchItem>> = when (reqTab) {
+                        HomeTab.PGC -> when (reqPgcSub) {
                             PgcSubTab.BANGUMI_RANK -> app.apiClient.fetchPgcRank(1)
                             PgcSubTab.GUOCHUANG_RANK -> app.apiClient.fetchPgcRank(4)
                             PgcSubTab.TIMELINE -> app.apiClient.fetchPgcTimeline()
-                            else -> app.apiClient.fetchPgcIndex(homeState.activePgcSub.seasonType ?: 1, page, homeState.pgcFilters, homeState.pgcOrder)
+                            else -> app.apiClient.fetchPgcIndex(reqPgcSub.seasonType ?: 1, page, reqPgcFilters, reqPgcOrder)
                         }
                         HomeTab.MINE -> {
-                            val t = if (homeState.activeMineSub == MineSubTab.FOLLOW_BANGUMI) 1 else 2
+                            val t = if (reqMineSub == MineSubTab.FOLLOW_BANGUMI) 1 else 2
                             app.apiClient.fetchUserFollowPgc(t, page)
                         }
                         else -> Result.success(emptyList())
                     }
-                    if (currentKey != targetKey) return@launch
+                    if (latestCurrentKey != targetKey || fetchGenRef.get() != reqGen) return@launch
                     res.onSuccess { list ->
                         val merged = if (isLoadMore) {
                             val seen = homeState.pgcItems.map { it.seasonId }.toHashSet()
@@ -224,7 +242,7 @@ fun OndaHomeScreen(
                         } else list
                         homeState.pgcItems = merged
                         homeState.pageNum = page
-                        homeState.hasMore = supportsPaging() && list.size >= 16
+                        homeState.hasMore = reqSupportsPaging && list.size >= 16
                         homeState.loadedKey = targetKey
                         homeState.tabCache[targetCacheKey] = CachedFeed(pgcItems = merged, pageNum = page, hasMore = homeState.hasMore)
                         if (merged.isEmpty()) homeState.errorMsg = "暂无内容"
@@ -233,55 +251,66 @@ fun OndaHomeScreen(
                     }
                 } else {
                     var dynamicHasMoreFlag: Boolean? = null
-                    val res: Result<List<BiliVideoCard>> = when (homeState.activeTab) {
-                        HomeTab.HOME -> when (homeState.activeHomeSub) {
+                    var nextDynamicOffset: String? = null
+                    var nextHistMax: Long? = null
+                    var nextHistViewAt: Long? = null
+                    val res: Result<List<BiliVideoCard>> = when (reqTab) {
+                        HomeTab.HOME -> when (reqHomeSub) {
                             HomeSubTab.RECOMMEND -> app.apiClient.fetchRecommend(page + homeState.recommendRefreshOffset * 4)
                             HomeSubTab.POPULAR -> app.apiClient.fetchPopular(page)
                             HomeSubTab.DYNAMIC -> {
                                 val off = if (isLoadMore) homeState.dynamicOffset else ""
                                 app.apiClient.fetchDynamicPaged(off).map { (itemsPage, nextOff, dynMore) ->
-                                    homeState.dynamicOffset = nextOff
+                                    nextDynamicOffset = nextOff
                                     dynamicHasMoreFlag = dynMore && nextOff.isNotBlank()
                                     itemsPage
                                 }
                             }
                         }
-                        HomeTab.PARTITION -> app.apiClient.fetchPartition(homeState.activePartition.rid, page)
-                        HomeTab.LIVE -> app.apiClient.fetchLiveList(homeState.activeLiveArea.parentAreaId, page)
-                        HomeTab.MINE -> when (homeState.activeMineSub) {
+                        HomeTab.PARTITION -> app.apiClient.fetchPartition(reqPartition.rid, page)
+                        HomeTab.LIVE -> app.apiClient.fetchLiveList(reqLiveArea.parentAreaId, page)
+                        HomeTab.MINE -> when (reqMineSub) {
                             MineSubTab.HISTORY -> {
                                 val mMax = if (isLoadMore) homeState.historyCursorMax else 0L
                                 val mView = if (isLoadMore) homeState.historyCursorViewAt else 0L
                                 app.apiClient.fetchHistoryPaged(mMax, mView).map { (itemsPage, nMax, nView) ->
-                                    homeState.historyCursorMax = nMax
-                                    homeState.historyCursorViewAt = nView
+                                    nextHistMax = nMax
+                                    nextHistViewAt = nView
                                     itemsPage
                                 }
                             }
                             MineSubTab.WATCH_LATER -> app.apiClient.fetchWatchLater()
                             MineSubTab.FAV -> {
-                                val fid = homeState.activeFavId
-                                if (fid > 0L) app.apiClient.fetchFavFolderResources(fid, page)
-                                else { val firstId = app.apiClient.fetchUserFavFolders().getOrNull()?.firstOrNull()?.id ?: 0L; if (firstId > 0L) app.apiClient.fetchFavFolderResources(firstId, page) else Result.success(emptyList()) }
+                                if (reqFavId > 0L) app.apiClient.fetchFavFolderResources(reqFavId, page)
+                                else {
+                                    val firstId = app.apiClient.fetchUserFavFolders().getOrNull()?.firstOrNull()?.id ?: 0L
+                                    if (firstId > 0L) app.apiClient.fetchFavFolderResources(firstId, page) else Result.success(emptyList())
+                                }
                             }
                             else -> Result.success(emptyList())
                         }
                         else -> Result.success(emptyList())
                     }
-                    if (currentKey != targetKey) return@launch
+                    if (latestCurrentKey != targetKey || fetchGenRef.get() != reqGen) return@launch
                     res.onSuccess { rawList ->
-                        val shouldFilterDisliked = (homeState.activeTab == HomeTab.PARTITION) ||
-                            (homeState.activeTab == HomeTab.HOME && (homeState.activeHomeSub == HomeSubTab.RECOMMEND || homeState.activeHomeSub == HomeSubTab.POPULAR))
+                        if (nextDynamicOffset != null) homeState.dynamicOffset = nextDynamicOffset!!
+                        if (nextHistMax != null) homeState.historyCursorMax = nextHistMax!!
+                        if (nextHistViewAt != null) homeState.historyCursorViewAt = nextHistViewAt!!
+                        val shouldFilterDisliked = (reqTab == HomeTab.PARTITION) ||
+                            (reqTab == HomeTab.HOME && (reqHomeSub == HomeSubTab.RECOMMEND || reqHomeSub == HomeSubTab.POPULAR))
                         val dislikedSet = if (shouldFilterDisliked) app.preferences.settings.value.dislikedBvids.toHashSet() else emptySet()
                         val filtered = if (dislikedSet.isNotEmpty()) rawList.filterNot { it.bvid in dislikedSet } else rawList
                         val list = filtered.distinctBy { it.bvid.ifBlank { "${it.liveRoomId}_${it.title}" } }
                         val merged = if (isLoadMore) {
-                            val seen = homeState.items.map { it.bvid }.toHashSet()
-                            homeState.items + list.filter { it.bvid !in seen }
+                            val seen = homeState.items.mapNotNull { it.bvid.takeIf { b -> b.isNotBlank() } }.toHashSet()
+                            val seenLive = homeState.items.filter { it.bvid.isBlank() }.map { "${it.liveRoomId}_${it.title}" }.toHashSet()
+                            homeState.items + list.filter {
+                                if (it.bvid.isNotBlank()) it.bvid !in seen else "${it.liveRoomId}_${it.title}" !in seenLive
+                            }
                         } else list
                         homeState.items = merged
                         homeState.pageNum = page
-                        homeState.hasMore = supportsPaging() && (dynamicHasMoreFlag ?: (list.size >= 6))
+                        homeState.hasMore = reqSupportsPaging && (dynamicHasMoreFlag ?: (list.size >= 6))
                         homeState.loadedKey = targetKey
                         val snap = CachedFeed(
                             items = merged,
@@ -292,22 +321,23 @@ fun OndaHomeScreen(
                             historyCursorViewAt = homeState.historyCursorViewAt
                         )
                         homeState.tabCache[targetCacheKey] = snap
-                        if (homeState.activeTab == HomeTab.HOME && homeState.activeHomeSub == HomeSubTab.RECOMMEND) {
+                        if (reqTab == HomeTab.HOME && reqHomeSub == HomeSubTab.RECOMMEND) {
                             homeState.pinnedRecommendFeed = snap
+                            homeState.pinnedRecommendUserId = reqUserId
                         }
-                        if (merged.isEmpty()) homeState.errorMsg = if (!settings.isLoggedIn && (homeState.activeTab == HomeTab.MINE || (homeState.activeTab == HomeTab.HOME && homeState.activeHomeSub == HomeSubTab.DYNAMIC))) "请先扫码登录查看此栏目" else "暂无内容"
+                        if (merged.isEmpty()) homeState.errorMsg = if (!reqLoggedIn && (reqTab == HomeTab.MINE || (reqTab == HomeTab.HOME && reqHomeSub == HomeSubTab.DYNAMIC))) "请先扫码登录查看此栏目" else "暂无内容"
                     }.onFailure {
                         if (!isLoadMore) homeState.errorMsg = it.message ?: "加载失败"
                     }
                 }
             } finally {
-                if (currentKey == targetKey) {
+                if (latestCurrentKey == targetKey && fetchGenRef.get() == reqGen) {
                     homeState.loading = false
                     homeState.loadingMore = false
                 }
             }
         }
-        if (isLoadMore) loadMoreJob = launched else primaryFetchJob = launched
+        if (isLoadMore) loadMoreJob[0] = launched else primaryFetchJob[0] = launched
     }
 
     // Zero-flicker cache-first tab loading (Recommend pinned for entire session; History always fresh)
@@ -323,10 +353,16 @@ fun OndaHomeScreen(
         val isRecommendTab = (homeState.activeTab == HomeTab.HOME && homeState.activeHomeSub == HomeSubTab.RECOMMEND)
         val cached = when {
             isHistoryTab -> null
-            isRecommendTab -> homeState.pinnedRecommendFeed ?: homeState.tabCache[cacheKey]
+            isRecommendTab -> {
+                if (homeState.pinnedRecommendUserId == settings.dedeUserId) homeState.pinnedRecommendFeed ?: homeState.tabCache[cacheKey]
+                else homeState.tabCache[cacheKey]
+            }
             else -> homeState.tabCache[cacheKey]
         }
         if (cached != null && ((isPosterGrid && cached.pgcItems.isNotEmpty()) || (!isPosterGrid && cached.items.isNotEmpty()))) {
+            primaryFetchJob[0]?.cancel()
+            loadMoreJob[0]?.cancel()
+            fetchGenRef.incrementAndGet()
             homeState.items = cached.items
             homeState.pgcItems = cached.pgcItems
             homeState.pageNum = cached.pageNum
@@ -335,6 +371,7 @@ fun OndaHomeScreen(
             homeState.historyCursorMax = cached.historyCursorMax
             homeState.historyCursorViewAt = cached.historyCursorViewAt
             homeState.loading = false
+            homeState.loadingMore = false
             homeState.errorMsg = null
             homeState.loadedKey = currentKey
             runCatching { homeState.gridState.scrollToItem(0) }
@@ -355,7 +392,7 @@ fun OndaHomeScreen(
     val curLastVisibleIdx by remember {
         derivedStateOf { homeState.gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
     }
-    LaunchedEffect(nearBottom, curLastVisibleIdx, homeState.loadingMore, homeState.loading, homeState.hasMore) {
+    LaunchedEffect(currentKey, nearBottom, curLastVisibleIdx, homeState.loadingMore, homeState.loading, homeState.hasMore) {
         val curCount = if (isPosterGrid) homeState.pgcItems.size else homeState.items.size
         if (nearBottom && curLastVisibleIdx > lastPagedAtLastIdx && curCount < 300 && supportsPaging() && homeState.hasMore && !homeState.loading && !homeState.loadingMore) {
             lastPagedAtLastIdx = curLastVisibleIdx
@@ -373,7 +410,7 @@ fun OndaHomeScreen(
                 if ((kc == KeyEvent.KEYCODE_DPAD_CENTER || kc == KeyEvent.KEYCODE_ENTER) && System.currentTimeMillis() < suppressOkUntilMs) {
                     return@onPreviewKeyEvent true
                 }
-                if (ev.type == KeyEventType.KeyDown && kc == KeyEvent.KEYCODE_MENU) {
+                if (ev.type == KeyEventType.KeyDown && kc == KeyEvent.KEYCODE_MENU && ev.nativeKeyEvent.repeatCount == 0) {
                     jumpToTopNav(showHint = true)
                     return@onPreviewKeyEvent true
                 }
@@ -383,7 +420,7 @@ fun OndaHomeScreen(
                     if (nowMs - lastDpadRepeatMs < 90L) return@onPreviewKeyEvent true
                     lastDpadRepeatMs = nowMs
                 }
-                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
                     val now = System.currentTimeMillis()
                     val recent = (upPressTimes + now).filter { now - it < 700L }
                     upPressTimes = recent
@@ -427,7 +464,7 @@ fun OndaHomeScreen(
                         .onFocusChanged { avFocused = it.isFocused }
                         .focusable()
                         .onPreviewKeyEvent { ev ->
-                            if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                            if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                 if (settings.isLoggedIn) {
                                     homeState.activeTab = HomeTab.MINE
                                 } else {
@@ -441,16 +478,21 @@ fun OndaHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
-                        Modifier.size(30.dp).clip(CircleShape).background(if (settings.isLoggedIn) p.surface else p.pink.copy(alpha = 0.25f)),
+                        Modifier.size(30.dp).clip(CircleShape).background(if (settings.isLoggedIn) p.surfaceElevated else p.pink.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (settings.isLoggedIn && selfAvatarUrl.isNotBlank()) {
                             val req = remember(selfAvatarUrl) {
-                                ImageRequest.Builder(ctx).data(selfAvatarUrl).size(80, 80).bitmapConfig(Bitmap.Config.RGB_565).crossfade(false).build()
+                                ImageRequest.Builder(ctx).data(selfAvatarUrl).size(80, 80).bitmapConfig(Bitmap.Config.ARGB_8888).crossfade(false).build()
                             }
                             AsyncImage(model = req, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         } else {
-                            Text(if (settings.isLoggedIn) settings.nickname.take(1).ifBlank { "我" } else "登", color = Color(0xFFE4E7ED), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (settings.isLoggedIn) settings.nickname.take(1).ifBlank { "我" } else "登",
+                                color = if (avFocused) Color(0xFFE4E7ED) else p.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                     Text(
@@ -465,7 +507,7 @@ fun OndaHomeScreen(
                 Spacer(Modifier.width(4.dp))
 
                 // Center-Left: 5 Clean Main Tabs
-                HomeTab.values().forEachIndexed { idx, tab ->
+                HomeTab.entries.forEachIndexed { idx, tab ->
                     OndaFocusPill(
                         label = tab.label,
                         active = (homeState.activeTab == tab),
@@ -476,6 +518,7 @@ fun OndaHomeScreen(
                             if (tab == HomeTab.HOME && homeState.activeHomeSub == HomeSubTab.RECOMMEND) {
                                 homeState.recommendRefreshOffset++
                                 homeState.pinnedRecommendFeed = null
+                                homeState.pinnedRecommendUserId = ""
                             }
                             homeState.refreshNonce++
                             onToast("正在刷新「${tab.label}」...")
@@ -497,7 +540,7 @@ fun OndaHomeScreen(
         when (homeState.activeTab) {
             HomeTab.HOME -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    HomeSubTab.values().forEachIndexed { i, sub ->
+                    HomeSubTab.entries.forEachIndexed { i, sub ->
                         OndaFocusPill(
                             label = sub.label,
                             active = (homeState.activeHomeSub == sub),
@@ -505,7 +548,11 @@ fun OndaHomeScreen(
                         ) {
                             if (homeState.activeHomeSub == sub) {
                                 homeState.tabCache.remove(cacheKey)
-                                if (sub == HomeSubTab.RECOMMEND) { homeState.recommendRefreshOffset++; homeState.pinnedRecommendFeed = null }
+                                if (sub == HomeSubTab.RECOMMEND) {
+                                    homeState.recommendRefreshOffset++
+                                    homeState.pinnedRecommendFeed = null
+                                    homeState.pinnedRecommendUserId = ""
+                                }
                                 homeState.refreshNonce++
                                 onToast("正在刷新${sub.label}...")
                             } else {
@@ -517,8 +564,8 @@ fun OndaHomeScreen(
             }
             HomeTab.PARTITION -> {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(BiliPartition.values().size) { i ->
-                        val part = BiliPartition.values()[i]
+                    items(BiliPartition.entries.size, key = { "part_${BiliPartition.entries[it].rid}" }) { i ->
+                        val part = BiliPartition.entries[i]
                         OndaFocusPill(
                             label = part.label,
                             active = (homeState.activePartition == part),
@@ -538,14 +585,18 @@ fun OndaHomeScreen(
             HomeTab.PGC -> {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(PgcSubTab.values().size) { i ->
-                            val sub = PgcSubTab.values()[i]
+                        items(PgcSubTab.entries.size, key = { "pgcsub_${PgcSubTab.entries[it].name}" }) { i ->
+                            val sub = PgcSubTab.entries[i]
                             OndaFocusPill(
                                 label = sub.label,
                                 active = (homeState.activePgcSub == sub),
                                 modifier = if (i == 0) Modifier.focusRequester(subBarFirstFocus) else Modifier
                             ) {
-                                if (homeState.activePgcSub != sub) {
+                                if (homeState.activePgcSub == sub) {
+                                    homeState.tabCache.remove(cacheKey)
+                                    homeState.refreshNonce++
+                                    onToast("正在刷新${sub.label}...")
+                                } else {
                                     homeState.activePgcSub = sub
                                     homeState.pgcFilters = emptyMap()
                                     homeState.pgcOrder = "2"
@@ -558,15 +609,15 @@ fun OndaHomeScreen(
                     if (activePgcSeasonType != null) {
                         val sortOpts = listOf("2" to "追番人数", "0" to "最近更新", "4" to "最高评分", "3" to "最多播放")
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            items(sortOpts.size) { si ->
+                            items(sortOpts.size, key = { "pgcsort_${sortOpts[it].first}" }) { si ->
                                 val (code, label) = sortOpts[si]
                                 OndaFocusPill(label = label, active = (homeState.pgcOrder == code)) {
                                     if (homeState.pgcOrder != code) homeState.pgcOrder = code
                                 }
                             }
                             if (homeState.pgcFilterGroups.isNotEmpty()) {
-                                item { Box(Modifier.width(1.dp).height(18.dp).background(p.border).padding(horizontal = 2.dp)) }
-                                items(homeState.pgcFilterGroups.size) { gIdx ->
+                                item(key = "pgc_filter_div") { Box(Modifier.width(1.dp).height(18.dp).background(p.border).padding(horizontal = 2.dp)) }
+                                items(homeState.pgcFilterGroups.size, key = { "pgcgrp_${homeState.pgcFilterGroups[it].field}" }) { gIdx ->
                                     val grp = homeState.pgcFilterGroups[gIdx]
                                     val pickedKw = homeState.pgcFilters[grp.field]
                                     val pickedName = grp.options.firstOrNull { it.keyword == pickedKw }?.name
@@ -592,10 +643,10 @@ fun OndaHomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                item {
+                                item(key = "active_grp_label") {
                                     Text("${activeGrp.name}：", color = p.pink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
-                                items(activeGrp.options.size) { oIdx ->
+                                items(activeGrp.options.size, key = { "opt_${activeGrp.field}_${activeGrp.options[it].keyword}_$it" }) { oIdx ->
                                     val opt = activeGrp.options[oIdx]
                                     val isSel = (homeState.pgcFilters[activeGrp.field] ?: "-1") == opt.keyword
                                     OndaFocusPill(label = opt.name, active = isSel) {
@@ -611,8 +662,8 @@ fun OndaHomeScreen(
             }
             HomeTab.LIVE -> {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(BiliLiveArea.values().size) { i ->
-                        val area = BiliLiveArea.values()[i]
+                    items(BiliLiveArea.entries.size, key = { "live_${BiliLiveArea.entries[it].parentAreaId}" }) { i ->
+                        val area = BiliLiveArea.entries[i]
                         OndaFocusPill(
                             label = area.label,
                             active = (homeState.activeLiveArea == area),
@@ -627,7 +678,7 @@ fun OndaHomeScreen(
             HomeTab.MINE -> {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MineSubTab.values().forEachIndexed { i, sub ->
+                        MineSubTab.entries.forEachIndexed { i, sub ->
                             OndaFocusPill(
                                 label = sub.label,
                                 active = (homeState.activeMineSub == sub),
@@ -640,7 +691,7 @@ fun OndaHomeScreen(
                     }
                     if (homeState.activeMineSub == MineSubTab.FAV && homeState.favFolders.size > 1) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            items(homeState.favFolders.size) { i ->
+                            items(homeState.favFolders.size, key = { "fav_${homeState.favFolders[it].id}" }) { i ->
                                 val f = homeState.favFolders[i]
                                 OndaFocusPill("${f.title} (${f.mediaCount})", active = (homeState.activeFavId == f.id)) {
                                     homeState.activeFavId = f.id
@@ -686,7 +737,7 @@ fun OndaHomeScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         if (homeState.activeTab == HomeTab.PGC && homeState.pgcItems.size >= 3 && homeState.expandedFilterField == null) {
-                            item(span = { GridItemSpan(6) }, key = "pgc_featured_carousel") {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "pgc_featured_carousel") {
                                 PgcFeaturedCarouselBanner(
                                     items = homeState.pgcItems.take(5),
                                     onOpenPgc = onOpenPgc
@@ -702,7 +753,7 @@ fun OndaHomeScreen(
                             }
                         }
                         if (homeState.loadingMore) {
-                            item(span = { GridItemSpan(6) }) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "pgc_loading_more") {
                                 OndaFooterLoadMoreBar("正在加载更多")
                             }
                         }
@@ -755,6 +806,7 @@ fun OndaHomeScreen(
                                     if (!item.isLive && item.bvid.isNotBlank() && (canDislikeHere || isWatchLaterTab)) {
                                         suppressOkUntilMs = System.currentTimeMillis() + 650L
                                         val bvid = item.bvid
+                                        val targetCacheKey = cacheKey
                                         val neighbor = homeState.items.getOrNull(idx + 1) ?: homeState.items.getOrNull(idx - 1)
                                         val neighborKey = neighbor?.let { it.bvid.ifBlank { "${it.liveRoomId}_${it.title.hashCode()}" } }
                                         if (neighborKey != null) {
@@ -762,8 +814,8 @@ fun OndaHomeScreen(
                                         }
                                         val nextItems = homeState.items.filterNot { it.bvid == bvid }
                                         homeState.items = nextItems
-                                        homeState.tabCache[cacheKey]?.let { prev ->
-                                            homeState.tabCache[cacheKey] = prev.copy(items = nextItems)
+                                        homeState.tabCache[targetCacheKey]?.let { prev ->
+                                            homeState.tabCache[targetCacheKey] = prev.copy(items = nextItems)
                                         }
                                         if (isWatchLaterTab) {
                                             if (item.aid > 0L) {
@@ -779,7 +831,7 @@ fun OndaHomeScreen(
                                             app.preferences.update { st ->
                                                 st.copy(dislikedBvids = (listOf(bvid) + st.dislikedBvids).distinct().take(120))
                                             }
-                                            if (homeState.activeTab == HomeTab.HOME && homeState.activeHomeSub == HomeSubTab.RECOMMEND) {
+                                            if (homeState.activeTab == HomeTab.HOME && homeState.activeHomeSub == HomeSubTab.RECOMMEND && homeState.pinnedRecommendUserId == settings.dedeUserId) {
                                                 homeState.pinnedRecommendFeed = homeState.pinnedRecommendFeed?.copy(items = nextItems)
                                             }
                                             lastPagedAtLastIdx = (lastPagedAtLastIdx - 2).coerceAtLeast(-1)
@@ -793,7 +845,7 @@ fun OndaHomeScreen(
                                             if (neighborKey != null) {
                                                 runCatching { bvidFocusMap[neighborKey]?.requestFocus() }
                                             } else {
-                                                val tIdx = HomeTab.values().indexOf(homeState.activeTab).coerceAtLeast(0)
+                                                val tIdx = HomeTab.entries.indexOf(homeState.activeTab).coerceAtLeast(0)
                                                 runCatching { tabRequesters[tIdx].requestFocus() }
                                             }
                                         }
@@ -807,7 +859,7 @@ fun OndaHomeScreen(
                             )
                         }
                         if (homeState.loadingMore) {
-                            item(span = { GridItemSpan(4) }) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "video_loading_more") {
                                 OndaFooterLoadMoreBar("正在加载更多")
                             }
                         }

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -72,10 +73,11 @@ private sealed interface CommentRow {
     val rowKey: String
     data class Root(
         val comment: BiliCommentItem,
+        val fallbackIdx: Int,
         val isExpanded: Boolean,
         val isLoadingSub: Boolean
     ) : CommentRow {
-        override val rowKey: String = "root_${comment.rpid}"
+        override val rowKey: String = if (comment.rpid != 0L) "root_${comment.rpid}" else "root_idx_$fallbackIdx"
     }
     data class SubReply(
         val parentRpid: Long,
@@ -109,27 +111,28 @@ fun OndaCommentDrawer(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var sortMode by remember { mutableIntStateOf(3) } // 3=最热, 2=最新
-    val listState = remember(aid, bvid, sortMode) { LazyListState() }
     val firstFocus = remember { FocusRequester() }
     val rootFocusMap = remember { mutableMapOf<Long, FocusRequester>() }
     val subReplyFocusMap = remember { mutableMapOf<Long, FocusRequester>() }
     var pendingExpandParentRpid by remember { mutableLongStateOf(0L) }
-    var pendingExpandPrevCount by remember { mutableIntStateOf(0) }
     var pendingCollapseFocusRpid by remember { mutableLongStateOf(0L) }
     var readingComment by remember { mutableStateOf<BiliCommentItem?>(null) }
     var readingReturnRpid by remember { mutableLongStateOf(0L) }
     val readerFocus = remember { FocusRequester() }
+    val subReplyJobs = remember { mutableMapOf<Long, kotlinx.coroutines.Job>() }
+    val listState = remember(aid, bvid, sortMode) { LazyListState() }
 
-    val initialCached = remember(aid) { if (aid > 0L) commentCache?.get(aid to 3) else null }
+    val initialCached = remember(aid, sortMode) { if (aid > 0L) commentCache?.get(aid to sortMode) else null }
     var comments by remember { mutableStateOf<List<BiliCommentItem>>(initialCached?.items.orEmpty()) }
     var resolvedAid by remember(aid, bvid) { mutableLongStateOf(aid) }
     var totalCommentCount by remember(aid, bvid, initialTotalCount) {
-        mutableIntStateOf(maxOf(initialTotalCount.toInt().coerceAtLeast(0), initialCached?.totalCount ?: 0))
+        mutableIntStateOf(maxOf(initialTotalCount.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(), initialCached?.totalCount ?: 0))
     }
     var nextOffset by remember { mutableStateOf(initialCached?.nextOffset.orEmpty()) }
     var retryNonce by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(initialCached == null) }
     var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreErr by remember { mutableStateOf<String?>(null) }
     var hasMore by remember { mutableStateOf(initialCached?.let { !it.isEnd } ?: true) }
     var err by remember { mutableStateOf<String?>(null) }
     val retryFocus = remember { FocusRequester() }
@@ -138,10 +141,18 @@ fun OndaCommentDrawer(
     var expandedReplies by remember { mutableStateOf<Map<Long, List<BiliCommentItem>>>(emptyMap()) }
     var replyPages by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
     var replyTotals by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
-    var loadingReplyId by remember { mutableLongStateOf(0L) }
+    var loadingReplyIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var subReplyErrMap by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
     var pagePickerRpid by remember { mutableLongStateOf(0L) }
     val pagePickerActiveFocus = remember { FocusRequester() }
     val pageTriggerFocusMap = remember { mutableMapOf<Long, FocusRequester>() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            subReplyJobs.values.forEach { it.cancel() }
+            subReplyJobs.clear()
+        }
+    }
 
     fun handleLayeredBack() {
         when {
@@ -165,6 +176,10 @@ fun OndaCommentDrawer(
     BackHandler(enabled = true) { handleLayeredBack() }
 
     LaunchedEffect(aid, bvid, sortMode, retryNonce) {
+        subReplyJobs.values.forEach { it.cancel() }
+        subReplyJobs.clear()
+        loadingReplyIds = emptySet()
+        subReplyErrMap = emptyMap()
         readingComment = null
         readingReturnRpid = 0L
         pendingExpandParentRpid = 0L
@@ -173,6 +188,7 @@ fun OndaCommentDrawer(
         replyPages = emptyMap()
         replyTotals = emptyMap()
         pagePickerRpid = 0L
+        loadMoreErr = null
         err = null
 
         var targetAid = if (aid > 0L) aid else resolvedAid
@@ -237,39 +253,40 @@ fun OndaCommentDrawer(
     }
 
     // Flatten root comments + expanded sub-replies into 1-by-1 focusable LazyColumn rows!
-    val flatRows by remember(comments, expandedReplies, replyPages, replyTotals, loadingReplyId) {
+    val flatRows by remember(comments, expandedReplies, replyPages, replyTotals, loadingReplyIds) {
         derivedStateOf {
             val out = ArrayList<CommentRow>(comments.size + 16)
-            for (c in comments) {
+            comments.forEachIndexed { idx, c ->
                 val subs = expandedReplies[c.rpid]
                 val isExp = subs != null
-                out.add(CommentRow.Root(c, isExpanded = isExp, isLoadingSub = (loadingReplyId == c.rpid && !isExp)))
+                out.add(CommentRow.Root(c, fallbackIdx = idx, isExpanded = isExp, isLoadingSub = (c.rpid in loadingReplyIds && !isExp)))
                 if (!subs.isNullOrEmpty()) {
                     subs.forEachIndexed { si, rep ->
                         out.add(CommentRow.SubReply(c.rpid, rep, si))
                     }
-                    val total = maxOf(c.replyCount, replyTotals[c.rpid] ?: subs.size)
+                    val total = replyTotals[c.rpid] ?: c.replyCount.coerceAtLeast(subs.size)
                     val totalPages = ((total + 9) / 10).coerceAtLeast(1)
                     val curPage = (replyPages[c.rpid] ?: 1).coerceIn(1, totalPages)
-                    out.add(CommentRow.LoadMoreSub(c.rpid, curPage, totalPages, total, loadingReplyId == c.rpid))
+                    out.add(CommentRow.LoadMoreSub(c.rpid, curPage, totalPages, total, c.rpid in loadingReplyIds))
                 }
             }
             out
         }
     }
 
-    LaunchedEffect(pendingExpandParentRpid, expandedReplies, loadingReplyId, flatRows.size) {
+    LaunchedEffect(pendingExpandParentRpid, expandedReplies, loadingReplyIds, flatRows.size) {
         val parentId = pendingExpandParentRpid
-        if (parentId == 0L || loadingReplyId == parentId) return@LaunchedEffect
+        if (parentId == 0L || parentId in loadingReplyIds) return@LaunchedEffect
         val subs = expandedReplies[parentId].orEmpty()
         if (subs.isNotEmpty()) {
             val targetReply = subs.first()
-            val rowIdx = flatRows.indexOfFirst { it is CommentRow.SubReply && it.reply.rpid == targetReply.rpid }
+            val rowIdx = flatRows.indexOfFirst { it is CommentRow.SubReply && it.parentRpid == parentId && it.reply.rpid == targetReply.rpid }
             if (rowIdx >= 0) {
                 val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == rowIdx }
                 if (!visible) runCatching { listState.animateScrollToItem((rowIdx - 1).coerceAtLeast(0)) }
                 delay(50)
-                val ok = runCatching { subReplyFocusMap[targetReply.rpid]?.requestFocus() }.isSuccess && subReplyFocusMap[targetReply.rpid] != null
+                val req = subReplyFocusMap[targetReply.rpid]
+                val ok = req != null && runCatching { req.requestFocus(); true }.getOrDefault(false)
                 if (!ok) {
                     delay(70)
                     runCatching { subReplyFocusMap[targetReply.rpid]?.requestFocus() }
@@ -279,34 +296,42 @@ fun OndaCommentDrawer(
         pendingExpandParentRpid = 0L
     }
 
-    val nearBottom by remember {
+    val nearBottom by remember(listState) {
         derivedStateOf {
             val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
             val total = listState.layoutInfo.totalItemsCount
             total > 0 && last >= total - 5
         }
     }
-    LaunchedEffect(nearBottom, nextOffset, hasMore, loading, resolvedAid) {
-        if (nearBottom && hasMore && !loading && !loadingMore && resolvedAid > 0L && nextOffset.isNotBlank()) {
+    LaunchedEffect(nearBottom, nextOffset, hasMore, loading, resolvedAid, sortMode, loadMoreErr) {
+        if (nearBottom && hasMore && loadMoreErr == null && !loading && !loadingMore && resolvedAid > 0L && nextOffset.isNotBlank()) {
+            val reqAid = resolvedAid
+            val reqMode = sortMode
+            val reqOffset = nextOffset
             loadingMore = true
             try {
                 delay(180L)
                 val res = withTimeoutOrNull(10_000L) {
-                    app.apiClient.fetchVideoCommentsCursor(resolvedAid, nextOffset, sortMode)
+                    app.apiClient.fetchVideoCommentsCursor(reqAid, reqOffset, reqMode)
                 }
-                res?.onSuccess { pageData ->
-                    if (pageData.totalCount > totalCommentCount) totalCommentCount = pageData.totalCount
-                    val seen = comments.map { it.rpid }.toHashSet()
-                    val fresh = pageData.items.filter { it.rpid !in seen }
-                    if (fresh.isNotEmpty()) {
-                        comments = comments + fresh
-                        nextOffset = pageData.nextOffset
-                        hasMore = !pageData.isEnd
-                    } else {
-                        hasMore = false
+                if (resolvedAid != reqAid || sortMode != reqMode) return@LaunchedEffect
+                if (res == null) {
+                    loadMoreErr = "加载更多超时，按确认重试"
+                } else {
+                    res.onSuccess { pageData ->
+                        if (pageData.totalCount > totalCommentCount) totalCommentCount = pageData.totalCount
+                        val seen = comments.map { it.rpid }.toHashSet()
+                        val fresh = pageData.items.filter { it.rpid == 0L || it.rpid !in seen }
+                        if (fresh.isNotEmpty()) {
+                            comments = comments + fresh
+                            nextOffset = pageData.nextOffset
+                            hasMore = !pageData.isEnd
+                        } else {
+                            hasMore = false
+                        }
+                    }.onFailure {
+                        loadMoreErr = it.message ?: "加载更多失败，按确认重试"
                     }
-                }?.onFailure {
-                    hasMore = false
                 }
             } finally {
                 loadingMore = false
@@ -315,26 +340,41 @@ fun OndaCommentDrawer(
     }
 
     fun loadSubReplyPage(parentRpid: Long, targetPage: Int, focusFirst: Boolean = true) {
-        if (loadingReplyId == parentRpid) return
+        if (parentRpid in loadingReplyIds) return
         val safePage = targetPage.coerceAtLeast(1)
-        loadingReplyId = parentRpid
-        if (focusFirst) {
-            pendingExpandParentRpid = parentRpid
-            pendingExpandPrevCount = 0
-        }
-        scope.launch {
-            val activeAid = if (resolvedAid > 0L) resolvedAid else aid
-            withTimeoutOrNull(10_000L) { app.apiClient.fetchCommentRepliesPaged(activeAid, parentRpid, safePage) }?.onSuccess { (reps, totalCnt) ->
-                if (reps.isEmpty() && safePage > 1) {
-                    // Bilibili ghost last page (deleted/folded replies counted in total): clamp max pages without blanking current view!
-                    replyTotals = replyTotals + (parentRpid to ((safePage - 1) * 10))
+        val reqAid = if (resolvedAid > 0L) resolvedAid else aid
+        val reqMode = sortMode
+        loadingReplyIds = loadingReplyIds + parentRpid
+        subReplyErrMap = subReplyErrMap - parentRpid
+        if (focusFirst) pendingExpandParentRpid = parentRpid
+        subReplyJobs[parentRpid]?.cancel()
+        subReplyJobs[parentRpid] = scope.launch {
+            try {
+                val res = withTimeoutOrNull(10_000L) { app.apiClient.fetchCommentRepliesPaged(reqAid, parentRpid, safePage) }
+                if (resolvedAid != reqAid || sortMode != reqMode) return@launch
+                if (res == null) {
+                    subReplyErrMap = subReplyErrMap + (parentRpid to "回复加载超时，请重试")
                 } else {
-                    expandedReplies = expandedReplies + (parentRpid to reps)
-                    replyPages = replyPages + (parentRpid to safePage)
-                    if (totalCnt > 0) replyTotals = replyTotals + (parentRpid to totalCnt)
+                    res.onSuccess { (reps, totalCnt) ->
+                        if (reps.isEmpty() && safePage > 1) {
+                            // Bilibili ghost last page (deleted/folded replies counted in total): clamp max pages without blanking current view!
+                            replyTotals = replyTotals + (parentRpid to ((safePage - 1) * 10))
+                        } else if (reps.isEmpty()) {
+                            subReplyErrMap = subReplyErrMap + (parentRpid to "暂无可见回复")
+                            expandedReplies = expandedReplies - parentRpid
+                        } else {
+                            expandedReplies = expandedReplies + (parentRpid to reps)
+                            replyPages = replyPages + (parentRpid to safePage)
+                            if (totalCnt > 0) replyTotals = replyTotals + (parentRpid to totalCnt)
+                        }
+                    }.onFailure {
+                        subReplyErrMap = subReplyErrMap + (parentRpid to (it.message ?: "回复加载失败"))
+                    }
                 }
+            } finally {
+                loadingReplyIds = loadingReplyIds - parentRpid
+                subReplyJobs.remove(parentRpid)
             }
-            loadingReplyId = 0L
         }
     }
 
@@ -346,7 +386,8 @@ fun OndaCommentDrawer(
             val vis = listState.layoutInfo.visibleItemsInfo.any { it.index == rowIdx }
             if (!vis) runCatching { listState.scrollToItem((rowIdx - 1).coerceAtLeast(0)) }
             delay(45)
-            val ok = runCatching { rootFocusMap[targetRpid]?.requestFocus(); true }.getOrDefault(false)
+            val req = rootFocusMap[targetRpid]
+            val ok = req != null && runCatching { req.requestFocus(); true }.getOrDefault(false)
             if (!ok) {
                 delay(70)
                 runCatching { rootFocusMap[targetRpid]?.requestFocus() }
@@ -356,6 +397,9 @@ fun OndaCommentDrawer(
     }
 
     fun collapseSubReplies(parentRpid: Long) {
+        subReplyJobs.remove(parentRpid)?.cancel()
+        loadingReplyIds = loadingReplyIds - parentRpid
+        subReplyErrMap = subReplyErrMap - parentRpid
         expandedReplies = expandedReplies - parentRpid
         replyPages = replyPages - parentRpid
         replyTotals = replyTotals - parentRpid
@@ -390,7 +434,7 @@ fun OndaCommentDrawer(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(8.dp).background(p.pink, CircleShape))
-                    val totalStr = if (totalCommentCount >= 10_000) "%.1f万".format(totalCommentCount / 10_000f) else if (totalCommentCount > 0) "$totalCommentCount" else if (comments.isNotEmpty()) "${comments.size}" else ""
+                    val totalStr = if (totalCommentCount >= 10_000) String.format(java.util.Locale.US, "%.1f万", totalCommentCount / 10_000f) else if (totalCommentCount > 0) "$totalCommentCount" else if (comments.isNotEmpty()) "${comments.size}" else ""
                     Text(if (totalStr.isNotBlank()) "评论 ($totalStr)" else "评论", color = Color(0xFFE4E7ED), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -440,8 +484,9 @@ fun OndaCommentDrawer(
                     }
                 }
                 else -> {
+                    val activeListState = if (modeKey == "list_$sortMode") listState else remember(modeKey) { LazyListState() }
                     LazyColumn(
-                        state = listState,
+                        state = activeListState,
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 24.dp)
@@ -464,7 +509,7 @@ fun OndaCommentDrawer(
                                     val isLongComment = remember(c.content) { c.content.length > 95 || c.content.count { it == '\n' } >= 4 }
                                     var focused by remember { mutableStateOf(false) }
                                     val avatarReq = remember(c.avatarUrl) {
-                                        ImageRequest.Builder(ctx).data(c.avatarUrl).size(56, 56).bitmapConfig(Bitmap.Config.RGB_565).crossfade(false).build()
+                                        ImageRequest.Builder(ctx).data(c.avatarUrl).size(56, 56).bitmapConfig(Bitmap.Config.ARGB_8888).crossfade(false).build()
                                     }
                                     val focusScale by animateFloatAsState(
                                         targetValue = if (focused) 1.018f else 1f,
@@ -489,7 +534,7 @@ fun OndaCommentDrawer(
                                             .onFocusChanged { focused = it.isFocused }
                                             .focusable()
                                             .onPreviewKeyEvent { ev ->
-                                                if (ev.type == KeyEventType.KeyDown) {
+                                                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) {
                                                     when (ev.nativeKeyEvent.keyCode) {
                                                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                                                             if (c.replyCount > 0) { toggleSubReplies(c); true }
@@ -537,7 +582,8 @@ fun OndaCommentDrawer(
                                                 }
                                             }
                                         }
-                                        if (c.replyCount > 0 || isLongComment) {
+                                        val subErr = subReplyErrMap[c.rpid]
+                                        if (c.replyCount > 0 || isLongComment || !subErr.isNullOrBlank()) {
                                             Row(Modifier.padding(start = 38.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 if (c.replyCount > 0) {
                                                     val hint = when {
@@ -550,6 +596,9 @@ fun OndaCommentDrawer(
                                                 if (isLongComment) {
                                                     Text(if (c.replyCount > 0) "按右键读全文 ›" else "按确认读全文 ›", color = Color(0xFF00AEEC), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                                                 }
+                                                if (!subErr.isNullOrBlank() && !row.isExpanded) {
+                                                    Text(subErr, color = Color(0xFFFF8A8A), fontSize = 12.sp)
+                                                }
                                             }
                                         }
                                     }
@@ -559,7 +608,7 @@ fun OndaCommentDrawer(
                                     val rep = row.reply
                                     var focused by remember { mutableStateOf(false) }
                                     val subAvatarReq = remember(rep.avatarUrl) {
-                                        ImageRequest.Builder(ctx).data(rep.avatarUrl).size(44, 44).bitmapConfig(Bitmap.Config.RGB_565).crossfade(false).build()
+                                        ImageRequest.Builder(ctx).data(rep.avatarUrl).size(44, 44).bitmapConfig(Bitmap.Config.ARGB_8888).crossfade(false).build()
                                     }
                                     val subScale by animateFloatAsState(
                                         targetValue = if (focused) 1.015f else 1f,
@@ -603,7 +652,7 @@ fun OndaCommentDrawer(
                                                 .onFocusChanged { focused = it.isFocused }
                                                 .focusable()
                                                 .onPreviewKeyEvent { ev ->
-                                                    if (ev.type == KeyEventType.KeyDown && isLongSub && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                                                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && isLongSub && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
                                                         readingReturnRpid = rep.rpid; readingComment = rep; true
                                                     } else false
                                                 }
@@ -657,43 +706,47 @@ fun OndaCommentDrawer(
 
                                 is CommentRow.LoadMoreSub -> {
                                     val triggerReq = remember(row.parentRpid) { pageTriggerFocusMap.getOrPut(row.parentRpid) { FocusRequester() } }
-                                    Row(
-                                        Modifier.fillMaxWidth()
-                                            .padding(start = 34.dp, top = 2.dp, bottom = 2.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (row.isLoading) {
-                                            Text("正在翻页加载...", color = p.pink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                        } else {
-                                            if (row.currentPage > 1) {
-                                                OndaFocusPill("‹ 上页") {
-                                                    loadSubReplyPage(row.parentRpid, row.currentPage - 1, focusFirst = true)
+                                    val subErr = subReplyErrMap[row.parentRpid]
+                                    Column(Modifier.fillMaxWidth().padding(start = 34.dp, top = 2.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (!subErr.isNullOrBlank()) {
+                                            Text(subErr, color = Color(0xFFFF8A8A), fontSize = 12.sp)
+                                        }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (row.isLoading) {
+                                                Text("正在翻页加载...", color = p.pink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                            } else {
+                                                if (row.currentPage > 1) {
+                                                    OndaFocusPill("‹ 上页") {
+                                                        loadSubReplyPage(row.parentRpid, row.currentPage - 1, focusFirst = true)
+                                                    }
                                                 }
-                                            }
-                                            if (row.totalPages >= 3) {
-                                                OndaFocusPill(
-                                                    "${row.currentPage}/${row.totalPages} ▾",
-                                                    active = true,
-                                                    modifier = Modifier.focusRequester(triggerReq)
-                                                ) {
-                                                    pagePickerRpid = row.parentRpid
+                                                if (row.totalPages >= 3) {
+                                                    OndaFocusPill(
+                                                        "${row.currentPage}/${row.totalPages} ▾",
+                                                        active = true,
+                                                        modifier = Modifier.focusRequester(triggerReq)
+                                                    ) {
+                                                        pagePickerRpid = row.parentRpid
+                                                    }
+                                                } else if (row.totalPages == 2) {
+                                                    Text(
+                                                        "第 ${row.currentPage}/2 页",
+                                                        color = Color(0xAAFFFFFF),
+                                                        fontSize = 12.sp,
+                                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                                    )
                                                 }
-                                            } else if (row.totalPages == 2) {
-                                                Text(
-                                                    "第 ${row.currentPage}/2 页",
-                                                    color = Color(0xAAFFFFFF),
-                                                    fontSize = 12.sp,
-                                                    modifier = Modifier.padding(horizontal = 4.dp)
-                                                )
-                                            }
-                                            if (row.currentPage < row.totalPages) {
-                                                OndaFocusPill("下页 ›") {
-                                                    loadSubReplyPage(row.parentRpid, row.currentPage + 1, focusFirst = true)
+                                                if (row.currentPage < row.totalPages) {
+                                                    OndaFocusPill("下页 ›") {
+                                                        loadSubReplyPage(row.parentRpid, row.currentPage + 1, focusFirst = true)
+                                                    }
                                                 }
-                                            }
-                                            OndaFocusPill("收起") {
-                                                collapseSubReplies(row.parentRpid)
+                                                OndaFocusPill("收起") {
+                                                    collapseSubReplies(row.parentRpid)
+                                                }
                                             }
                                         }
                                     }
@@ -703,6 +756,16 @@ fun OndaCommentDrawer(
                         if (loadingMore) {
                             item(key = "loading_more_comments", contentType = "footer") {
                                 OndaFooterLoadMoreBar("加载更多评论")
+                            }
+                        } else if (!loadMoreErr.isNullOrBlank()) {
+                            item(key = "loading_more_err", contentType = "footer") {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OndaFocusPill(loadMoreErr!!, active = false) { loadMoreErr = null }
+                                }
                             }
                         }
                     }
@@ -714,10 +777,7 @@ fun OndaCommentDrawer(
         // Progressive-disclosure Apple tvOS Frosted-Glass Sub-Reply Page Picker Modal
         if (pagePickerRpid != 0L) {
             val targetRpid = pagePickerRpid
-            val total = maxOf(
-                comments.firstOrNull { it.rpid == targetRpid }?.replyCount ?: 0,
-                replyTotals[targetRpid] ?: 10
-            )
+            val total = replyTotals[targetRpid] ?: comments.firstOrNull { it.rpid == targetRpid }?.replyCount ?: 10
             val totalPages = ((total + 9) / 10).coerceAtLeast(1)
             val curPage = (replyPages[targetRpid] ?: 1).coerceIn(1, totalPages)
             LaunchedEffect(targetRpid) {
@@ -730,7 +790,13 @@ fun OndaCommentDrawer(
                     .fillMaxHeight()
                     .fillMaxWidth(0.43f)
                     .padding(14.dp)
-                    .background(Color(0x88000000), RoundedCornerShape(24.dp)),
+                    .background(Color(0x88000000), RoundedCornerShape(24.dp))
+                    .focusProperties {
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                        up = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -798,6 +864,7 @@ fun OndaCommentDrawer(
         // Scrollable Full-Text Long Comment Reader Modal (D-Pad ↑/↓ scrolls smoothly inside the comment)
         readingComment?.let { rc ->
             val readerScroll = rememberScrollState()
+            val readerScrollJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
             LaunchedEffect(rc.rpid) {
                 delay(50)
                 runCatching { readerFocus.requestFocus() }
@@ -808,7 +875,13 @@ fun OndaCommentDrawer(
                     .fillMaxHeight()
                     .fillMaxWidth(0.43f)
                     .padding(14.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(24.dp)),
+                    .background(Color(0x99000000), RoundedCornerShape(24.dp))
+                    .focusProperties {
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                        up = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -824,15 +897,20 @@ fun OndaCommentDrawer(
                             if (ev.type == KeyEventType.KeyDown) {
                                 when (ev.nativeKeyEvent.keyCode) {
                                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                        scope.launch { readerScroll.animateScrollBy(180f) }; true
+                                        readerScrollJob[0]?.cancel()
+                                        readerScrollJob[0] = scope.launch { readerScroll.animateScrollBy(180f) }; true
                                     }
                                     KeyEvent.KEYCODE_DPAD_UP -> {
-                                        scope.launch { readerScroll.animateScrollBy(-180f) }; true
+                                        readerScrollJob[0]?.cancel()
+                                        readerScrollJob[0] = scope.launch { readerScroll.animateScrollBy(-180f) }; true
                                     }
+                                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true
                                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                                        val rpid = readingReturnRpid
-                                        readingComment = null
-                                        scope.launch { delay(50); runCatching { (rootFocusMap[rpid] ?: subReplyFocusMap[rpid])?.requestFocus() } }
+                                        if (ev.nativeKeyEvent.repeatCount == 0) {
+                                            val rpid = readingReturnRpid
+                                            readingComment = null
+                                            scope.launch { delay(50); runCatching { (rootFocusMap[rpid] ?: subReplyFocusMap[rpid])?.requestFocus() } }
+                                        }
                                         true
                                     }
                                     else -> false
@@ -918,7 +996,7 @@ private fun OndaEmoteText(
                     ImageRequest.Builder(ctx)
                         .data(em.url)
                         .size(px, px)
-                        .bitmapConfig(Bitmap.Config.RGB_565)
+                        .bitmapConfig(Bitmap.Config.ARGB_8888)
                         .crossfade(false)
                         .build()
                 }

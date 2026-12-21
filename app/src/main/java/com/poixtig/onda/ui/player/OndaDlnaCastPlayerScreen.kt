@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -35,19 +37,36 @@ import java.util.Locale
 class OndaDlnaPlayerController {
     @Volatile var host: OndaPlayerHost? = null
     @Volatile var activeUrl: String = ""
+    @Volatile private var cachedPosMs: Long = 0L
+    @Volatile private var cachedIsPlaying: Boolean = false
+    @Volatile private var cachedIsBuffering: Boolean = false
+    @Volatile private var cachedDurationMs: Long = 0L
+
+    fun updateSnapshot(posMs: Long, isPlaying: Boolean, isBuffering: Boolean, durationMs: Long) {
+        cachedPosMs = posMs.coerceAtLeast(0L)
+        cachedIsPlaying = isPlaying
+        cachedIsBuffering = isBuffering
+        cachedDurationMs = durationMs.coerceAtLeast(0L)
+    }
+
+    fun clearSnapshot() {
+        cachedPosMs = 0L
+        cachedIsPlaying = false
+        cachedIsBuffering = false
+        cachedDurationMs = 0L
+    }
+
     fun play() { host?.setPlaying(true) }
     fun pause() { host?.setPlaying(false) }
     fun seek(ms: Long) { host?.seekTo(ms) }
     fun snapshot(): OndaDlnaSnapshot {
-        val h = host ?: return OndaDlnaSnapshot(isActive = false)
-        val st = h.state.value
-        val pos = runCatching { h.exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+        if (host == null) return OndaDlnaSnapshot(isActive = false)
         return OndaDlnaSnapshot(
             isActive = true,
-            isPlaying = st.isPlaying,
-            isBuffering = st.isBuffering,
-            positionMs = pos,
-            durationMs = st.durationMs,
+            isPlaying = cachedIsPlaying,
+            isBuffering = cachedIsBuffering,
+            positionMs = cachedPosMs,
+            durationMs = cachedDurationMs,
             currentUri = activeUrl
         )
     }
@@ -77,19 +96,21 @@ fun OndaDlnaCastPlayerScreen(
         )
     }
     val pState by host.state.collectAsState()
+    val latestPState by rememberUpdatedState(pState)
+    val latestHudVisible by rememberUpdatedState(hudVisible)
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var wasPlayingBeforeStop by remember { mutableStateOf(false) }
+    val wasPlayingBeforeStop = remember { booleanArrayOf(false) }
     DisposableEffect(lifecycleOwner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
-                    wasPlayingBeforeStop = host.state.value.isPlaying
+                    wasPlayingBeforeStop[0] = host.state.value.isPlaying
                     host.setPlaying(false)
                 }
                 androidx.lifecycle.Lifecycle.Event.ON_START -> {
-                    if (wasPlayingBeforeStop) {
-                        wasPlayingBeforeStop = false
+                    if (wasPlayingBeforeStop[0]) {
+                        wasPlayingBeforeStop[0] = false
                         host.setPlaying(true)
                     }
                 }
@@ -105,27 +126,21 @@ fun OndaDlnaCastPlayerScreen(
         else win?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { win?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    val dlnaLifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
-    DisposableEffect(dlnaLifecycle) {
-        val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
-            if (ev == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || ev == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                host.setPlaying(false)
-            }
-        }
-        dlnaLifecycle.lifecycle.addObserver(obs)
-        onDispose { dlnaLifecycle.lifecycle.removeObserver(obs) }
-    }
     DisposableEffect(Unit) {
         controller.host = host
         onDispose {
-            if (controller.host === host) controller.host = null
-            controller.activeUrl = ""
+            if (controller.host === host) {
+                controller.host = null
+                controller.activeUrl = ""
+                controller.clearSnapshot()
+            }
             host.releaseSafely()
         }
     }
 
     LaunchedEffect(url) {
         controller.activeUrl = url
+        curPosMs = 0L
         host.playExternalUrl(url, 0L)
         hudVisible = true
         hudNonce++
@@ -135,13 +150,16 @@ fun OndaDlnaCastPlayerScreen(
     LaunchedEffect(hudNonce) {
         hudVisible = true
         delay(3_500L)
-        if (pState.isPlaying) hudVisible = false
+        if (latestPState.isPlaying) hudVisible = false
     }
 
     LaunchedEffect(host) {
         while (true) {
-            if (hudVisible || !pState.isPlaying) {
-                curPosMs = runCatching { host.exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+            val pos = runCatching { host.exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+            val st = host.state.value
+            controller.updateSnapshot(pos, st.isPlaying, st.isBuffering, st.durationMs)
+            if (latestHudVisible || !st.isPlaying) {
+                curPosMs = pos
             }
             delay(500L)
         }
@@ -159,7 +177,6 @@ fun OndaDlnaCastPlayerScreen(
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown) {
                     when (ev.nativeKeyEvent.keyCode) {
-                        KeyEvent.KEYCODE_BACK -> { onExit(); true }
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                             host.togglePlayPause()
                             hudNonce++
@@ -167,16 +184,21 @@ fun OndaDlnaCastPlayerScreen(
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             val d = pState.durationMs.coerceAtLeast(0L)
-                            val target = (curPosMs + 10_000L).let { if (d > 0L) it.coerceAtMost(d) else it }
+                            val livePos = runCatching { host.exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(curPosMs)
+                            val maxSafe = if (d > 1_000L) d - 1_000L else d
+                            val target = (livePos + 10_000L).let { if (d > 0L) it.coerceAtMost(maxSafe) else it }
                             host.seekTo(target)
                             curPosMs = target
+                            controller.updateSnapshot(target, pState.isPlaying, pState.isBuffering, d)
                             hudNonce++
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            val target = (curPosMs - 10_000L).coerceAtLeast(0L)
+                            val livePos = runCatching { host.exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(curPosMs)
+                            val target = (livePos - 10_000L).coerceAtLeast(0L)
                             host.seekTo(target)
                             curPosMs = target
+                            controller.updateSnapshot(target, pState.isPlaying, pState.isBuffering, pState.durationMs)
                             hudNonce++
                             true
                         }
@@ -231,7 +253,14 @@ fun OndaDlnaCastPlayerScreen(
                         Text("${fmtDlnaTime(curPosMs)} / ${fmtDlnaTime(pState.durationMs)}", color = Color(0xFFE4E7ED), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Box(Modifier.fillMaxWidth().height(5.dp).background(Color(0x44FFFFFF), RoundedCornerShape(3.dp))) {
-                        Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(com.poixtig.onda.ui.theme.LocalOndaPalette.current.accent, RoundedCornerShape(3.dp)))
+                        Box(
+                            Modifier.fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = frac
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                }
+                                .background(com.poixtig.onda.ui.theme.LocalOndaPalette.current.accent, RoundedCornerShape(3.dp))
+                        )
                     }
                 }
             }

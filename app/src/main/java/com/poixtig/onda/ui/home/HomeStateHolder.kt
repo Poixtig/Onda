@@ -67,6 +67,7 @@ class OndaHomeState {
     var refreshNonce by mutableIntStateOf(1)
     var recommendRefreshOffset by mutableIntStateOf(0)
     var pinnedRecommendFeed: CachedFeed? = null
+    var pinnedRecommendUserId: String = ""
     var pageNum by mutableIntStateOf(1)
     var historyCursorMax by mutableLongStateOf(0L)
     var historyCursorViewAt by mutableLongStateOf(0L)
@@ -97,9 +98,10 @@ class OndaHomeState {
     )
     val gridState = LazyGridState()
 
-    fun buildCacheKey(isLoggedIn: Boolean): String {
+    fun buildCacheKey(isLoggedIn: Boolean, userId: String = ""): String {
         val filterSig = pgcFilters.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value}" }
-        return "${activeTab.name}|${activeHomeSub.name}|${activePgcSub.name}|$filterSig|o=$pgcOrder|p=${activePartition.rid}|l=${activeLiveArea.parentAreaId}|m=${activeMineSub.name}|fav=$activeFavId|$isLoggedIn"
+        val acct = if (isLoggedIn) userId.ifBlank { "auth" } else "anon"
+        return "${activeTab.name}|${activeHomeSub.name}|${activePgcSub.name}|$filterSig|o=$pgcOrder|p=${activePartition.rid}|l=${activeLiveArea.parentAreaId}|m=${activeMineSub.name}|fav=$activeFavId|$acct"
     }
 }
 

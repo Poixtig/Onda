@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Onda" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#F4F5F7</item>
+        <item name="android:windowBackground">#111318</item>
     </style>
 </resources>

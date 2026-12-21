@@ -3,43 +3,79 @@ package com.poixtig.onda.ui.components
 import android.content.Context
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.util.Locale
 
 object OndaPinyinEngine {
     @Volatile
     private var loaded = false
+    @Volatile
+    private var t9Loaded = false
 
-    private val exactMap = HashMap<String, List<String>>(20000)
-    private val t9ExactMap = HashMap<String, MutableList<String>>(16000)
+    private val exactMap = HashMap<String, Array<String>>(20000)
+    private val t9ExactMap = HashMap<String, Array<String>>(16000)
     private val sortedPinyins = ArrayList<String>(20000)
 
     fun ensureLoaded(context: Context) {
         if (loaded) return
         synchronized(this) {
             if (loaded) return
-            runCatching {
+            val ok = runCatching {
+                val tempExact = HashMap<String, Array<String>>(20000)
                 context.assets.open("pinyin_dict.txt").use { stream ->
                     BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
                         lines.forEach { line ->
                             val tab = line.indexOf('\t')
                             if (tab <= 0) return@forEach
-                            val py = line.substring(0, tab)
-                            val words = line.substring(tab + 1).split(',').filter { it.isNotBlank() }
+                            val py = line.substring(0, tab).lowercase(Locale.ROOT)
+                            val rawWords = line.substring(tab + 1).split(',')
+                            val words = ArrayList<String>(rawWords.size)
+                            for (w in rawWords) {
+                                if (w.isNotBlank()) words.add(w)
+                            }
                             if (words.isEmpty()) return@forEach
-                            exactMap[py] = words
-                            sortedPinyins.add(py)
-                            val t9 = toT9Digits(py)
-                            if (t9.isNotEmpty()) {
-                                val bucket = t9ExactMap.getOrPut(t9) { ArrayList(6) }
-                                for (w in words) {
-                                    if (bucket.size >= 16) break
-                                    if (w !in bucket) bucket.add(w)
-                                }
+                            val prev = tempExact[py]
+                            if (prev == null) {
+                                tempExact[py] = words.toTypedArray()
+                            } else {
+                                val merged = LinkedHashSet<String>(prev.size + words.size)
+                                merged.addAll(prev)
+                                merged.addAll(words)
+                                tempExact[py] = merged.toTypedArray()
                             }
                         }
                     }
                 }
+                exactMap.clear()
+                exactMap.putAll(tempExact)
+                sortedPinyins.clear()
+                sortedPinyins.addAll(tempExact.keys)
+                sortedPinyins.sort()
+                t9Loaded = false
+                t9ExactMap.clear()
+                true
+            }.getOrDefault(false)
+            if (ok) loaded = true
+        }
+    }
+
+    private fun ensureT9Loaded() {
+        if (t9Loaded) return
+        synchronized(this) {
+            if (t9Loaded) return
+            val tmp = HashMap<String, MutableList<String>>(16000)
+            for (py in sortedPinyins) {
+                val t9 = toT9Digits(py)
+                if (t9.isEmpty()) continue
+                val words = exactMap[py] ?: continue
+                val bucket = tmp.getOrPut(t9) { ArrayList(6) }
+                for (w in words) {
+                    if (bucket.size >= 16) break
+                    if (w !in bucket) bucket.add(w)
+                }
             }
-            loaded = true
+            t9ExactMap.clear()
+            for ((k, v) in tmp) t9ExactMap[k] = v.toTypedArray()
+            t9Loaded = true
         }
     }
 
@@ -68,13 +104,15 @@ object OndaPinyinEngine {
      * single-syllable fallback so users can compose any Chinese query word-by-word.
      */
     fun lookupCandidates(context: Context, input: String, isT9: Boolean, limit: Int = 24): List<String> {
-        val clean = input.trim().lowercase()
+        val clean = input.trim().lowercase(Locale.ROOT)
         if (clean.isEmpty()) return emptyList()
         ensureLoaded(context)
+        if (!loaded) return emptyList()
 
         val out = LinkedHashSet<String>(limit)
 
         if (isT9) {
+            ensureT9Loaded()
             // 1. Exact T9 phrase/char matches
             t9ExactMap[clean]?.forEach { if (out.size < limit) out.add(it) }
 
@@ -87,7 +125,7 @@ object OndaPinyinEngine {
             if (out.size < limit && clean.length >= 2) {
                 for (py in sortedPinyins) {
                     if (out.size >= limit) break
-                    if (py.length > clean.length && toT9Digits(py.take(clean.length)) == clean) {
+                    if (py.length > clean.length && toT9Digits(py.substring(0, clean.length)) == clean) {
                         exactMap[py]?.take(2)?.forEach { if (out.size < limit) out.add(it) }
                     }
                 }

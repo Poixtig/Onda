@@ -42,12 +42,15 @@ import kotlinx.coroutines.delay
 
 fun generateQrBitmap(content: String, sizePx: Int = 360): ImageBitmap? = runCatching {
     val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
-    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565)
-    for (x in 0 until sizePx) {
-        for (y in 0 until sizePx) {
-            bmp.setPixel(x, y, if (matrix[x, y]) AndroidColor.BLACK else AndroidColor.WHITE)
+    val pixels = IntArray(sizePx * sizePx)
+    for (y in 0 until sizePx) {
+        val rowOffset = y * sizePx
+        for (x in 0 until sizePx) {
+            pixels[rowOffset + x] = if (matrix[x, y]) AndroidColor.BLACK else AndroidColor.WHITE
         }
     }
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565)
+    bmp.setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
     bmp.asImageBitmap()
 }.getOrNull()
 
@@ -91,7 +94,7 @@ fun OndaFocusPill(
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                     onClick(); true
                 } else false
             }
@@ -140,7 +143,7 @@ fun OndaExitConfirmDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnBackPress = false)
     ) {
         var dialogFocused by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
@@ -154,7 +157,10 @@ fun OndaExitConfirmDialog(
             Modifier.fillMaxSize().background(Color(0xC20A0C12))
                 .onFocusChanged { dialogFocused = it.hasFocus }
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) { onDismiss(); true } else false
+                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
+                        if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) onDismiss()
+                        true
+                    } else false
                 },
             contentAlignment = Alignment.Center
         ) {

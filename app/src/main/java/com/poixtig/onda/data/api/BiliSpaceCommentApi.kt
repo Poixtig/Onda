@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 
+@androidx.compose.runtime.Immutable
 data class BiliCommentPage(
     val items: List<BiliCommentItem>,
     val totalCount: Int,
@@ -48,42 +49,55 @@ suspend fun BiliApiClient.fetchUpVideos(mid: Long, page: Int = 1, order: String 
         if (isOldest && knownTotal <= 0) {
             val probeQ = BiliWbiSigner.signQuery(mapOf("mid" to mid.toString(), "pn" to "1", "ps" to "1", "order" to "pubdate"))
             httpClient.newCall(baseReq("https://api.bilibili.com/x/space/wbi/arc/search?$probeQ").get().build()).execute().use { r ->
-                knownTotal = JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optJSONObject("page")?.optInt("count", 0) ?: 0
+                if (r.isSuccessful) {
+                    knownTotal = JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optJSONObject("page")?.optInt("count", 0) ?: 0
+                }
             }
         }
         val totalPages = if (knownTotal > 0) ((knownTotal + 19) / 20).coerceAtLeast(1) else 1
         val targetPn = if (isOldest) (totalPages - page + 1) else page
         if (targetPn < 1) return@runCatching (emptyList<BiliVideoCard>() to knownTotal)
 
-        val q = BiliWbiSigner.signQuery(mapOf("mid" to mid.toString(), "pn" to targetPn.toString(), "ps" to "20", "order" to apiOrder))
-        val url = "https://api.bilibili.com/x/space/wbi/arc/search?$q"
-        httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
-            val totalCnt = data?.optJSONObject("page")?.optInt("count", knownTotal) ?: knownTotal
-            val vlist = data?.optJSONObject("list")?.optJSONArray("vlist") ?: return@use (emptyList<BiliVideoCard>() to totalCnt)
-            val out = ArrayList<BiliVideoCard>(vlist.length())
-            for (i in 0 until vlist.length()) {
-                val o = vlist.optJSONObject(i) ?: continue
-                val bvid = o.optString("bvid")
-                if (bvid.isBlank()) continue
-                out.add(BiliVideoCard(
-                    bvid = bvid,
-                    aid = o.optLong("aid", 0L),
-                    title = o.optString("title").cleanHtml(),
-                    coverUrl = o.optString("pic").fixHttps(),
-                    authorName = o.optString("author").orEmpty(),
-                    authorMid = mid,
-                    durationSec = parseDurationText(o.optString("length")),
-                    viewCount = o.optLong("play", 0L),
-                    danmakuCount = o.optLong("video_review", 0L),
-                    pubDate = o.optLong("created", 0L)
-                ))
+        suspend fun callArc(): Pair<Int, JSONObject> {
+            val q = BiliWbiSigner.signQuery(mapOf("mid" to mid.toString(), "pn" to targetPn.toString(), "ps" to "20", "order" to apiOrder))
+            val url = "https://api.bilibili.com/x/space/wbi/arc/search?$q"
+            return httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
+                val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull() ?: JSONObject()
+                resp.code to root
             }
-            if (isOldest) out.reverse()
-            OndaDiagnostics.log("UpSpace", "mid=$mid order=$order pn=$page/$totalPages count=${out.size} total=$totalCnt")
-            out to totalCnt
         }
+        var (httpCode, root) = callArc()
+        val apiCode = root.optInt("code", 0)
+        if (BiliApiClient.isWbiRiskControl(httpCode, apiCode) && refreshWbiOnRiskControl(httpCode, apiCode)) {
+            val retry = callArc()
+            httpCode = retry.first
+            root = retry.second
+        }
+        if (httpCode !in 200..299) error("HTTP $httpCode")
+        val data = root.optJSONObject("data")
+        val totalCnt = data?.optJSONObject("page")?.optInt("count", knownTotal) ?: knownTotal
+        val vlist = data?.optJSONObject("list")?.optJSONArray("vlist") ?: return@runCatching (emptyList<BiliVideoCard>() to totalCnt)
+        val out = ArrayList<BiliVideoCard>(vlist.length())
+        for (i in 0 until vlist.length()) {
+            val o = vlist.optJSONObject(i) ?: continue
+            val bvid = o.optString("bvid")
+            if (bvid.isBlank()) continue
+            out.add(BiliVideoCard(
+                bvid = bvid,
+                aid = o.optLong("aid", 0L),
+                title = o.optString("title").cleanHtml(),
+                coverUrl = o.optString("pic").fixHttps(),
+                authorName = o.optString("author").orEmpty(),
+                authorMid = mid,
+                durationSec = parseDurationText(o.optString("length")),
+                viewCount = BiliApiClient.parseCountText(o.opt("play")),
+                danmakuCount = BiliApiClient.parseCountText(o.opt("video_review")),
+                pubDate = o.optLong("created", 0L)
+            ))
+        }
+        if (isOldest) out.reverse()
+        OndaDiagnostics.log("UpSpace", "mid=$mid order=$order pn=$page/$totalPages count=${out.size} total=$totalCnt")
+        out to totalCnt
     }
 }
 
@@ -131,7 +145,8 @@ private fun BiliApiClient.parseCommentArray(arr: JSONArray?): List<BiliCommentIt
 
 
 /**
- * Bilibili WBI-signed cursor comment feed (/x/v2/reply/wbi/main) with automatic fallback to /x/v2/reply.
+ * Bilibili WBI-signed cursor comment feed (/x/v2/reply/wbi/main) with single retry on WBI risk control
+ * and single fallback to /x/v2/reply for the first page.
  * mode: 3 = 最热 (default), 2 = 最新
  */
 suspend fun BiliApiClient.fetchVideoCommentsCursor(
@@ -151,70 +166,66 @@ suspend fun BiliApiClient.fetchVideoCommentsCursor(
             if (offset.isEmpty()) put("seek_rpid", "")
             put("web_location", "1315875")
         }
-        val signedQ = BiliWbiSigner.signQuery(params)
-        val url = "https://api.bilibili.com/x/v2/reply/wbi/main?$signedQ"
-        httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                OndaDiagnostics.log("Comment", "wbi/main HTTP ${resp.code} aid=$aid")
-                if (BiliApiClient.isWbiRiskControl(httpCode = resp.code)) {
-                    refreshWbiOnRiskControl(httpCode = resp.code)
-                }
-                if (offset.isEmpty()) return@runCatching fetchVideoCommentsLegacy(aid, 1, mode)
-                error("评论接口 HTTP ${resp.code}")
+        suspend fun callMain(): Pair<Int, JSONObject> {
+            val signedQ = BiliWbiSigner.signQuery(params)
+            val url = "https://api.bilibili.com/x/v2/reply/wbi/main?$signedQ"
+            return httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
+                val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull() ?: JSONObject()
+                resp.code to root
             }
-            val root = JSONObject(resp.body?.string().orEmpty())
-            val code = root.optInt("code", -1)
-            if (code != 0) {
-                val msg = root.optString("message").ifBlank { "code=$code" }
-                OndaDiagnostics.log("Comment", "wbi/main err aid=$aid code=$code msg=$msg")
-                if (BiliApiClient.isWbiRiskControl(apiCode = code)) {
-                    refreshWbiOnRiskControl(apiCode = code)
-                }
-                if (code == 12002 || code == 12061) {
-                    return@runCatching BiliCommentPage(emptyList(), 0, "", isEnd = true)
-                }
-                if (offset.isEmpty()) {
-                    return@runCatching runCatching { fetchVideoCommentsLegacy(aid, 1, mode) }
-                        .getOrElse { error("评论加载受限 ($code: $msg)") }
-                }
-                error("评论加载失败 ($code: $msg)")
-            }
-            val dataObj = root.optJSONObject("data")
-            val cursor = dataObj?.optJSONObject("cursor")
-            val totalCnt = cursor?.optInt("all_count", 0) ?: 0
-            val isEnd = cursor?.optBoolean("is_end", false) ?: false
-            val nextOffset = cursor?.optJSONObject("pagination_reply")?.optString("next_offset").orEmpty()
-            val out = ArrayList<BiliCommentItem>()
-            if (offset.isEmpty()) {
-                val topReplies = parseCommentArray(dataObj?.optJSONArray("top_replies"))
-                val upperTop = dataObj?.optJSONObject("top")?.optJSONObject("upper")?.let {
-                    parseCommentArray(JSONArray().put(it))
-                }.orEmpty()
-                val seen = HashSet<Long>()
-                for (item in upperTop + topReplies) {
-                    if (item.rpid > 0L && seen.add(item.rpid)) out.add(item)
-                }
-                for (item in parseCommentArray(dataObj?.optJSONArray("replies"))) {
-                    if (item.rpid == 0L || seen.add(item.rpid)) out.add(item)
-                }
-            } else {
-                out.addAll(parseCommentArray(dataObj?.optJSONArray("replies")))
-            }
-            OndaDiagnostics.log("Comment", "wbi/main ok aid=$aid mode=$mode count=${out.size} total=$totalCnt end=$isEnd")
-            BiliCommentPage(
-                items = out,
-                totalCount = maxOf(totalCnt, out.size),
-                nextOffset = nextOffset,
-                isEnd = isEnd || nextOffset.isBlank() || out.isEmpty()
-            )
         }
-    }.recoverCatching { e ->
-        OndaDiagnostics.logError("Comment", "wbi/main exc aid=$aid", e)
+        var (httpCode, root) = callMain()
+        var code = root.optInt("code", if (httpCode in 200..299) -1 else httpCode)
+        if (BiliApiClient.isWbiRiskControl(httpCode, code) && refreshWbiOnRiskControl(httpCode, code)) {
+            val retry = callMain()
+            httpCode = retry.first
+            root = retry.second
+            code = root.optInt("code", if (httpCode in 200..299) -1 else httpCode)
+        }
+        if (httpCode !in 200..299) {
+            OndaDiagnostics.log("Comment", "wbi/main HTTP $httpCode aid=$aid")
+            if (offset.isEmpty()) return@runCatching fetchVideoCommentsLegacy(aid, 1, mode)
+            error("评论接口 HTTP $httpCode")
+        }
+        if (code != 0) {
+            val msg = root.optString("message").ifBlank { "code=$code" }
+            OndaDiagnostics.log("Comment", "wbi/main err aid=$aid code=$code msg=$msg")
+            if (code == 12002 || code == 12061) {
+                return@runCatching BiliCommentPage(emptyList(), 0, "", isEnd = true)
+            }
+            if (offset.isEmpty()) return@runCatching fetchVideoCommentsLegacy(aid, 1, mode)
+            error("评论加载失败 ($code: $msg)")
+        }
+        val dataObj = root.optJSONObject("data")
+        val cursor = dataObj?.optJSONObject("cursor")
+        val totalCnt = cursor?.optInt("all_count", 0) ?: 0
+        val isEnd = cursor?.optBoolean("is_end", false) ?: false
+        val nextOffset = cursor?.optJSONObject("pagination_reply")?.optString("next_offset").orEmpty()
+        val out = ArrayList<BiliCommentItem>()
         if (offset.isEmpty()) {
-            fetchVideoCommentsLegacy(aid, 1, mode)
+            val topReplies = parseCommentArray(dataObj?.optJSONArray("top_replies"))
+            val upperTop = dataObj?.optJSONObject("top")?.optJSONObject("upper")?.let {
+                parseCommentArray(JSONArray().put(it))
+            }.orEmpty()
+            val seen = HashSet<Long>()
+            for (item in upperTop + topReplies) {
+                if (item.rpid > 0L && seen.add(item.rpid)) out.add(item)
+            }
+            for (item in parseCommentArray(dataObj?.optJSONArray("replies"))) {
+                if (item.rpid == 0L || seen.add(item.rpid)) out.add(item)
+            }
         } else {
-            throw e
+            out.addAll(parseCommentArray(dataObj?.optJSONArray("replies")))
         }
+        OndaDiagnostics.log("Comment", "wbi/main ok aid=$aid mode=$mode count=${out.size} total=$totalCnt end=$isEnd")
+        BiliCommentPage(
+            items = out,
+            totalCount = maxOf(totalCnt, out.size),
+            nextOffset = nextOffset,
+            isEnd = isEnd || nextOffset.isBlank() || out.isEmpty()
+        )
+    }.onFailure { e ->
+        OndaDiagnostics.logError("Comment", "wbi/main exc aid=$aid", e)
     }
 }
 

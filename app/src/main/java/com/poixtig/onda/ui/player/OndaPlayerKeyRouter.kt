@@ -209,14 +209,10 @@ internal fun handleOndaPlayerKeyEvent(
                 scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
                 return true
             }
-            ui.menuDrawerOpen -> {
-                ui.menuDrawerOpen = false
-                scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
-                return true
-            }
+            ui.menuDrawerOpen -> return false // handled by OndaPlayerMenuOverlay for layered sub-panel dismiss
             ui.pausedBarVisible -> {
                 ui.pausedBarVisible = false
-                if (!playerState.isPlaying) playerHost.exoPlayer.playWhenReady = true
+                if (!playerState.isPlaying) playerHost.setPlaying(true)
                 scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
                 return true
             }
@@ -225,6 +221,7 @@ internal fun handleOndaPlayerKeyEvent(
 
     // Standard Media Play/Pause key (Bluetooth remote / HDMI-CEC)
     if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) {
+        ui.cancelSeekPreview(playerHost)
         val playing = playerHost.togglePlayPause()
         ui.currentPosMs = playerHost.exoPlayer.currentPosition.coerceAtLeast(0L)
         ui.bufferedPosMs = playerHost.exoPlayer.bufferedPosition.coerceAtLeast(0L)
@@ -247,27 +244,37 @@ internal fun handleOndaPlayerKeyEvent(
                 ui.okHoldJob = scope.launch {
                     delay(260L)
                     ui.okConsumedAsLongPress = true
+                    val cardSnap = ui.curCard
+                    val bvid = cardSnap?.bvid
+                    if (bvid.isNullOrBlank() || cardSnap.isPgc || cardSnap.isLive) {
+                        ui.tripleChargeProgress = -1f
+                        ui.showToast("当前内容暂不支持一键三连")
+                        return@launch
+                    }
                     val steps = 20
                     for (i in 1..steps) {
                         ui.tripleChargeProgress = i.toFloat() / steps.toFloat()
                         delay(45L)
                     }
-                    val bvid = ui.curCard?.bvid
-                    if (bvid.isNullOrBlank() || ui.curCard?.isPgc == true || ui.curCard?.isLive == true) {
+                    if (ui.curCard?.bvid != bvid) {
                         ui.tripleChargeProgress = -1f
-                        ui.showToast("当前内容暂不支持一键三连")
-                    } else {
-                        ui.tripleBurst = true
-                        ui.tripleChargeProgress = 1f
+                        return@launch
+                    }
+                    ui.tripleBurst = true
+                    ui.tripleChargeProgress = 1f
+                    try {
                         app.apiClient.tripleVideo(bvid)
                             .onSuccess {
-                                ui.liked = true
-                                ui.coinCount = 2
-                                ui.favoured = true
+                                if (ui.curCard?.bvid == bvid) {
+                                    ui.liked = true
+                                    ui.coinCount = 2
+                                    ui.favoured = true
+                                }
                                 ui.showToast(it)
                             }
                             .onFailure { ui.showToast(it.message ?: "一键三连失败") }
                         delay(950L)
+                    } finally {
                         ui.tripleBurst = false
                         ui.tripleChargeProgress = -1f
                     }
@@ -277,24 +284,26 @@ internal fun handleOndaPlayerKeyEvent(
         } else if (ev.type == KeyEventType.KeyUp) {
             if (!ui.okDownOnRoot) return false
             ui.okDownOnRoot = false
-            ui.okHoldJob?.cancel()
-            ui.okHoldJob = null
-            if (ui.tripleChargeProgress >= 0f) {
-                ui.tripleChargeProgress = -1f
-                ui.showToast("松手已取消一键三连")
-            } else if (!ui.okConsumedAsLongPress) {
-                if (ui.restartPromptVisible) {
-                    ui.restartPromptJob?.cancel()
-                    ui.restartPromptVisible = false
-                    playerHost.seekTo(0L)
-                    ui.currentPosMs = 0L
-                    if (!playerState.isPlaying) playerHost.exoPlayer.playWhenReady = true
-                    ui.showToast("已从头开始播放")
-                } else {
-                    val playing = playerHost.togglePlayPause()
-                    ui.currentPosMs = playerHost.exoPlayer.currentPosition.coerceAtLeast(0L)
-                    ui.bufferedPosMs = playerHost.exoPlayer.bufferedPosition.coerceAtLeast(0L)
-                    ui.pausedBarVisible = !playing
+            if (!ui.tripleBurst) {
+                ui.okHoldJob?.cancel()
+                ui.okHoldJob = null
+                if (ui.tripleChargeProgress >= 0f) {
+                    ui.tripleChargeProgress = -1f
+                    ui.showToast("松手已取消一键三连")
+                } else if (!ui.okConsumedAsLongPress) {
+                    if (ui.restartPromptVisible) {
+                        ui.restartPromptJob?.cancel()
+                        ui.restartPromptVisible = false
+                        playerHost.seekTo(0L)
+                        ui.currentPosMs = 0L
+                        if (!playerState.isPlaying) playerHost.setPlaying(true)
+                        ui.showToast("已从头开始播放")
+                    } else {
+                        val playing = playerHost.togglePlayPause()
+                        ui.currentPosMs = playerHost.exoPlayer.currentPosition.coerceAtLeast(0L)
+                        ui.bufferedPosMs = playerHost.exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                        ui.pausedBarVisible = !playing
+                    }
                 }
             }
             return true
@@ -311,6 +320,7 @@ internal fun handleOndaPlayerKeyEvent(
         }
         if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) {
             ui.cancelPendingUdTap()
+            ui.cancelSeekPreview(playerHost)
             val next = (code == KeyEvent.KEYCODE_CHANNEL_DOWN || code == KeyEvent.KEYCODE_MEDIA_NEXT)
             switchVideoByDirection(next = next, ui = ui, settings = settings, fromUpSpace = fromUpSpace)
         }
@@ -348,6 +358,7 @@ internal fun handleOndaPlayerKeyEvent(
                     ui.udDownKeyCode = 0
                     ui.udHoldJob = null
                     if (ui.hasAnyOverlayOpen() || ui.curCard?.isLive == true) return@launch
+                    ui.cancelSeekPreview(playerHost)
                     switchVideoByDirection(
                         next = (code == KeyEvent.KEYCODE_DPAD_DOWN),
                         ui = ui,
@@ -362,6 +373,7 @@ internal fun handleOndaPlayerKeyEvent(
             val consumed = ui.udConsumedAsLongPress
             ui.cancelPendingUdTap()
             if (!consumed && !ui.hasAnyOverlayOpen()) {
+                ui.cancelSeekPreview(playerHost)
                 if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
                     ui.currentPosMs = playerHost.exoPlayer.currentPosition.coerceAtLeast(0L)
                     ui.bufferedPosMs = playerHost.exoPlayer.bufferedPosition.coerceAtLeast(0L)
@@ -379,6 +391,7 @@ internal fun handleOndaPlayerKeyEvent(
     // MENU key -> toggle bottom-docked settings dock (mutually exclusive with all other overlays)
     if (code == KeyEvent.KEYCODE_MENU && ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) {
         ui.cancelPendingUdTap()
+        ui.cancelSeekPreview(playerHost)
         val opening = !ui.menuDrawerOpen
         ui.menuDrawerOpen = opening
         if (opening) {
@@ -391,6 +404,7 @@ internal fun handleOndaPlayerKeyEvent(
             ui.aiSummaryOpen = false
             ui.coinDialogOpen = false
             ui.favDialogOpen = false
+            ui.steinChoiceOverlayOpen = false
         } else {
             scope.launch { withFrameNanos { }; runCatching { ui.rootFocus.requestFocus() } }
         }
@@ -418,9 +432,5 @@ internal fun handleOndaPlayerKeyEvent(
         }
     }
 
-    // Suppress unused parameter warning when fromUpSpace is checked elsewhere
-    if (fromUpSpace && settings.upBingeMode == UpBingeMode.OFF) {
-        return false
-    }
     return false
 }

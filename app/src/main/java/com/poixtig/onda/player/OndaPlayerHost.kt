@@ -3,9 +3,11 @@ package com.poixtig.onda.player
 import android.content.Context
 import android.media.MediaCodecList
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.view.SurfaceView
 import androidx.annotation.OptIn
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -21,8 +23,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.poixtig.onda.data.api.BiliApiClient
@@ -34,8 +36,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import okhttp3.OkHttpClient
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-
 
 object OndaCdnHealthTracker {
     const val PENALTY_TTL_MS: Long = 10L * 60L * 1000L
@@ -43,12 +46,15 @@ object OndaCdnHealthTracker {
     private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
     private val latencyEwmaMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    // Monotonic clock immune to NTP jumps and works on JVM unit tests without Android stubs.
+    fun monotonicNowMs(): Long = System.nanoTime() / 1_000_000L
+
     fun extractHost(url: String): String {
         if (url.isBlank()) return ""
-        return runCatching { java.net.URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        return runCatching { java.net.URI(url).host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
     }
 
-    fun recordFailure(url: String, nowMs: Long = System.currentTimeMillis()) {
+    fun recordFailure(url: String, nowMs: Long = monotonicNowMs()) {
         val host = extractHost(url)
         if (host.isBlank()) return
         entries.compute(host) { _, old ->
@@ -57,7 +63,7 @@ object OndaCdnHealthTracker {
         }
     }
 
-    fun recordStall(url: String, nowMs: Long = System.currentTimeMillis()) {
+    fun recordStall(url: String, nowMs: Long = monotonicNowMs()) {
         val host = extractHost(url)
         if (host.isBlank()) return
         entries.compute(host) { _, old ->
@@ -80,8 +86,7 @@ object OndaCdnHealthTracker {
         if (host.isNotBlank()) entries.remove(host)
     }
 
-    fun penaltyScore(url: String, nowMs: Long = System.currentTimeMillis()): Int {
-        val host = extractHost(url)
+    private fun penaltyForHost(host: String, nowMs: Long): Int {
         if (host.isBlank()) return 0
         val e = entries[host] ?: return 0
         if (nowMs - e.lastFailMs > PENALTY_TTL_MS) {
@@ -91,29 +96,35 @@ object OndaCdnHealthTracker {
         return e.score
     }
 
-    private fun latencyBucket(url: String): Int {
-        val host = extractHost(url)
+    fun penaltyScore(url: String, nowMs: Long = monotonicNowMs()): Int =
+        penaltyForHost(extractHost(url), nowMs)
+
+    private fun latencyBucketForHost(host: String): Int {
         val ms = latencyEwmaMs[host] ?: return 2
         return (ms / 450L).toInt().coerceIn(0, 6)
     }
 
-    private fun isPcdnHost(url: String): Boolean {
-        val u = url.lowercase()
-        return u.contains(".mcdn.bilivideo") || u.contains(".szbdyd.com") || u.contains("pcdn") || u.contains("mountaintoys.cn")
+    internal fun isPcdnHost(host: String): Boolean {
+        val h = host.lowercase(Locale.ROOT)
+        return h.contains(".mcdn.bilivideo") || h.contains(".szbdyd.com") || h.contains("pcdn") || h.contains("mountaintoys.cn")
     }
 
-    fun rankUrls(urls: List<String>, nowMs: Long = System.currentTimeMillis()): List<String> {
+    fun rankUrls(urls: List<String>, nowMs: Long = monotonicNowMs()): List<String> {
         val clean = urls.filter { it.isNotBlank() }.distinct()
         if (clean.size <= 1) return clean
-        return clean.withIndex()
-            .sortedWith(
-                compareBy<IndexedValue<String>> { penaltyScore(it.value, nowMs) }
-                    .thenBy { if (isPcdnHost(it.value)) 1 else 0 }
-                    .thenBy { latencyBucket(it.value) }
-                    .thenBy { it.index }
-            )
-            .map { it.value }
+        val keyed = clean.mapIndexed { idx, url ->
+            val host = extractHost(url)
+            RankedUrl(url, idx, penaltyForHost(host, nowMs), if (isPcdnHost(host)) 1 else 0, latencyBucketForHost(host))
+        }
+        return keyed.sortedWith(
+            compareBy<RankedUrl> { it.penalty }
+                .thenBy { it.pcdn }
+                .thenBy { it.latency }
+                .thenBy { it.index }
+        ).map { it.url }
     }
+
+    private data class RankedUrl(val url: String, val index: Int, val penalty: Int, val pcdn: Int, val latency: Int)
 
     fun distinctHostCount(urls: List<String>): Int {
         val clean = urls.filter { it.isNotBlank() }
@@ -135,7 +146,7 @@ object OndaCdnHealthTracker {
         urls: List<String>,
         backupIdx: Int,
         excludeHost: String = "",
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = monotonicNowMs()
     ): String {
         val ranked = rankUrls(urls, nowMs)
         if (ranked.isEmpty()) return ""
@@ -146,7 +157,7 @@ object OndaCdnHealthTracker {
             if (h.isBlank() || seenHosts.add(h)) byHost.add(u)
         }
         if (backupIdx <= 0) return byHost.first()
-        val ex = excludeHost.lowercase()
+        val ex = excludeHost.lowercase(Locale.ROOT)
         if (ex.isNotBlank()) {
             val alt = byHost.firstOrNull { extractHost(it) != ex }
             if (alt != null) return alt
@@ -155,7 +166,7 @@ object OndaCdnHealthTracker {
     }
 
     fun isDecodeError(detail: String): Boolean {
-        val u = detail.uppercase()
+        val u = detail.uppercase(Locale.ROOT)
         return u.contains("DECOD") || u.contains("MEDIACODEC") || u.contains("AUDIO_TRACK") ||
             u.contains("PARSING_CONTAINER") || u.contains("EXCEEDS_CAPABILITIES") ||
             u.contains("DOLBY") || u.contains("NO_EXCEEDS") || u.contains("RENDERER")
@@ -163,11 +174,12 @@ object OndaCdnHealthTracker {
 
     private val expiredHttpRegex = Regex("\\b(?:RESPONSE CODE:|HTTP|STATUS)\\s*(?:403|410|416)\\b")
 
-    fun isExpiredHttpError(detail: String): Boolean = expiredHttpRegex.containsMatchIn(detail.uppercase())
+    fun isExpiredHttpError(detail: String): Boolean = expiredHttpRegex.containsMatchIn(detail.uppercase(Locale.ROOT))
 
     fun reset() { entries.clear(); latencyEwmaMs.clear() }
 }
 
+@Immutable
 data class OndaPlayerState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = true,
@@ -189,8 +201,9 @@ class OndaPlayerHost(
     private val onErrorFallback: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
-    private val bandwidthMeter = DefaultBandwidthMeter.Builder(context).build()
+    private val bandwidthMeter = DefaultBandwidthMeter.Builder(appContext).build()
     private val transferredBytes = AtomicLong(0L)
+    private val released = AtomicBoolean(false)
     private var lastSampleBytes = 0L
     private var lastSampleTimeMs = SystemClock.elapsedRealtime()
 
@@ -222,6 +235,10 @@ class OndaPlayerHost(
         .setDefaultRequestProperties(mapOf("Referer" to "https://live.bilibili.com/"))
         .setTransferListener(realtimeTransferListener)
 
+    // External/DLNA sources must not leak Bilibili Referer or browser headers to third-party/LAN servers.
+    private val externalDataSourceFactory = OkHttpDataSource.Factory(httpClient)
+        .setTransferListener(realtimeTransferListener)
+
     private val isLowMemoryTier: Boolean = run {
         val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
         val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
@@ -232,15 +249,15 @@ class OndaPlayerHost(
         .setBufferDurationsMs(
             if (isLowMemoryTier) 6_000 else 8_000,
             if (isLowMemoryTier) 16_000 else 22_000,
-            if (isLowMemoryTier) 250 else 300,
-            if (isLowMemoryTier) 1_000 else 1_100
+            if (isLowMemoryTier) 500 else 400,
+            if (isLowMemoryTier) 1_200 else 1_100
         )
         .setTargetBufferBytes((if (isLowMemoryTier) 12 else 16) * 1024 * 1024)
-        .setPrioritizeTimeOverSizeThresholds(true)
+        .setPrioritizeTimeOverSizeThresholds(!isLowMemoryTier)
         .build()
 
-    private val renderersFactory = DefaultRenderersFactory(context)
-        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+    private val renderersFactory = DefaultRenderersFactory(appContext)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
         .setEnableDecoderFallback(true)
 
     @Volatile var isAppForeground: Boolean = true
@@ -255,7 +272,7 @@ class OndaPlayerHost(
         exoPlayer.volume = 1f
     }
 
-    val exoPlayer: ExoPlayer = ExoPlayer.Builder(context, renderersFactory)
+    val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext, renderersFactory)
         .setLoadControl(loadControl)
         .setBandwidthMeter(bandwidthMeter)
         .experimentalSetDynamicSchedulingEnabled(true)
@@ -278,66 +295,72 @@ class OndaPlayerHost(
     @Volatile private var lastAudioUrl: String = ""
     @Volatile private var playStartElapsedMs: Long = 0L
 
+    private val playerListener = object : Player.Listener {
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            val w = videoSize.width
+            val h = videoSize.height
+            if (w > 0 && h > 0) {
+                val sar = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+                val raw = (w * sar) / h.toFloat()
+                val rot = videoSize.unappliedRotationDegrees
+                val eff = if (rot == 90 || rot == 270) (1f / raw) else raw
+                _state.update { it.copy(
+                    videoAspectRatio = eff.coerceIn(0.35f, 3.2f),
+                    videoWidth = if (rot == 90 || rot == 270) h else w,
+                    videoHeight = if (rot == 90 || rot == 270) w else h
+                ) }
+                OndaDiagnostics.log("Player", "VideoSize ${w}x${h} sar=$sar rot=$rot ratio=%.3f".format(Locale.US, eff))
+            }
+        }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                OndaCdnHealthTracker.recordSuccess(lastVideoUrl)
+                OndaCdnHealthTracker.recordSuccess(lastAudioUrl)
+            }
+            _state.update { it.copy(isPlaying = isPlaying) }
+        }
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            _state.update { it.copy(
+                isBuffering = playbackState == Player.STATE_BUFFERING,
+                durationMs = if (dur > 0L) dur else it.durationMs
+            ) }
+            if (playbackState == Player.STATE_ENDED) onVideoEnded()
+        }
+        override fun onRenderedFirstFrame() {
+            val started = playStartElapsedMs
+            if (started > 0L) {
+                val ttff = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
+                playStartElapsedMs = 0L
+                OndaCdnHealthTracker.recordStartupLatency(lastVideoUrl, ttff)
+                OndaDiagnostics.log("Player", "FirstFrame ${ttff}ms host=${OndaCdnHealthTracker.extractHost(lastVideoUrl)}")
+            }
+            _state.update { it.copy(firstFrameRendered = true) }
+        }
+        override fun onPlayerError(error: PlaybackException) {
+            val c1 = error.cause
+            val c2 = c1?.cause
+            val detail = buildString {
+                append(error.errorCodeName)
+                if (c1 != null) append(" | ${c1.javaClass.simpleName}: ${c1.message?.take(80)}")
+                if (c2 != null) append(" -> ${c2.javaClass.simpleName}: ${c2.message?.take(60)}")
+            }
+            if (!OndaCdnHealthTracker.isDecodeError(detail)) {
+                OndaCdnHealthTracker.recordFailure(lastVideoUrl)
+                val audioHost = OndaCdnHealthTracker.extractHost(lastAudioUrl)
+                if (audioHost.isNotBlank() && detail.contains(audioHost, ignoreCase = true)) {
+                    OndaCdnHealthTracker.recordFailure(lastAudioUrl)
+                }
+            }
+            OndaDiagnostics.log("Player", "Error $detail host=${OndaCdnHealthTracker.extractHost(lastVideoUrl)}")
+            _state.update { it.copy(errorMsg = detail, isBuffering = false) }
+            onErrorFallback(detail)
+        }
+    }
+
     init {
         runCatching { exoPlayer.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC) }
-        exoPlayer.addListener(object : Player.Listener {
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                val w = videoSize.width
-                val h = videoSize.height
-                if (w > 0 && h > 0) {
-                    val sar = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
-                    val raw = (w * sar) / h.toFloat()
-                    val rot = videoSize.unappliedRotationDegrees
-                    val eff = if (rot == 90 || rot == 270) (1f / raw) else raw
-                    _state.update { it.copy(
-                        videoAspectRatio = eff.coerceIn(0.35f, 3.2f),
-                        videoWidth = if (rot == 90 || rot == 270) h else w,
-                        videoHeight = if (rot == 90 || rot == 270) w else h
-                    ) }
-                    OndaDiagnostics.log("Player", "VideoSize ${w}x${h} sar=$sar rot=$rot ratio=%.3f".format(eff))
-                }
-            }
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) {
-                    OndaCdnHealthTracker.recordSuccess(lastVideoUrl)
-                    OndaCdnHealthTracker.recordSuccess(lastAudioUrl)
-                }
-                _state.update { it.copy(isPlaying = isPlaying) }
-            }
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                val dur = exoPlayer.duration.coerceAtLeast(0L)
-                _state.update { it.copy(
-                    isBuffering = playbackState == Player.STATE_BUFFERING,
-                    durationMs = if (dur > 0L) dur else it.durationMs
-                ) }
-                if (playbackState == Player.STATE_ENDED) onVideoEnded()
-            }
-            override fun onRenderedFirstFrame() {
-                val started = playStartElapsedMs
-                if (started > 0L) {
-                    val ttff = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
-                    playStartElapsedMs = 0L
-                    OndaCdnHealthTracker.recordStartupLatency(lastVideoUrl, ttff)
-                    OndaDiagnostics.log("Player", "FirstFrame ${ttff}ms host=${OndaCdnHealthTracker.extractHost(lastVideoUrl)}")
-                }
-                _state.update { it.copy(firstFrameRendered = true) }
-            }
-            override fun onPlayerError(error: PlaybackException) {
-                val c1 = error.cause
-                val c2 = c1?.cause
-                val detail = buildString {
-                    append(error.errorCodeName)
-                    if (c1 != null) append(" | ${c1.javaClass.simpleName}: ${c1.message?.take(80)}")
-                    if (c2 != null) append(" -> ${c2.javaClass.simpleName}: ${c2.message?.take(60)}")
-                }
-                if (!OndaCdnHealthTracker.isDecodeError(detail)) {
-                    OndaCdnHealthTracker.recordFailure(lastVideoUrl)
-                }
-                OndaDiagnostics.log("Player", "Error $detail host=${OndaCdnHealthTracker.extractHost(lastVideoUrl)}")
-                _state.update { it.copy(errorMsg = detail, isBuffering = false) }
-                onErrorFallback(detail)
-            }
-        })
+        exoPlayer.addListener(playerListener)
     }
 
     /** Sample true live network transfer speed (bytes/sec) — never returns ExoPlayer's fake 307KB/s default! */
@@ -373,23 +396,34 @@ class OndaPlayerHost(
         if (pref != QualityPref.AUTO) {
             val exact = streams.indexOfFirst { !it.isLocked && it.qn == pref.qn }
             if (exact >= 0) return exact
-            val below = streams.indexOfFirst { !it.isLocked && it.qn <= pref.qn }
-            return if (below >= 0) below else firstPlayable
+            val below = streams.withIndex()
+                .filter { !it.value.isLocked && it.value.qn <= pref.qn }
+                .maxByOrNull { it.value.qn }
+                ?.index
+            return below ?: firstPlayable
         }
         val dvOk = supportsDolbyVisionHardware()
         val hdrOk = supportsHdrHardware(appContext)
         val estBps = estimatedBandwidthBps().coerceAtLeast(8_000_000L)
         val safeBudget = (estBps * 0.72).toLong()
-        val fit = streams.indexOfFirst { opt ->
-            if (opt.isLocked) return@indexOfFirst false
-            val hwOk = when (opt.qn) {
-                126 -> dvOk
-                125 -> hdrOk
-                else -> true
+        val fit = streams.withIndex()
+            .filter { (_, opt) ->
+                if (opt.isLocked) return@filter false
+                val hwOk = when (opt.qn) {
+                    126 -> dvOk
+                    125 -> hdrOk
+                    else -> true
+                }
+                hwOk && (opt.bandwidth <= 0L || opt.bandwidth <= safeBudget)
             }
-            hwOk && (opt.bandwidth <= 0L || opt.bandwidth <= safeBudget)
-        }
-        return if (fit >= 0) fit else streams.lastIndex
+            .maxByOrNull { it.value.qn }
+            ?.index
+        if (fit != null) return fit
+        val lowestPlayable = streams.withIndex()
+            .filter { !it.value.isLocked }
+            .minByOrNull { it.value.qn }
+            ?.index
+        return lowestPlayable ?: firstPlayable
     }
 
     fun setInitialHintRatio(w: Int, h: Int, rotate: Int) {
@@ -406,7 +440,7 @@ class OndaPlayerHost(
     }
 
     fun playStream(option: BiliStreamOption, startPosMs: Long, speed: Float, backupIdx: Int = 0, useAltCodec: Boolean = false, forceStandardAudio: Boolean = false, autoPlay: Boolean = true) {
-        _state.update { it.copy(isBuffering = true, errorMsg = null, playbackSpeed = speed, realtimeBytesPerSec = 0L, firstFrameRendered = false) }
+        _state.update { it.copy(isBuffering = true, errorMsg = null, playbackSpeed = speed, realtimeBytesPerSec = 0L, durationMs = 0L, firstFrameRendered = false) }
         lastSampleBytes = transferredBytes.get()
         lastSampleTimeMs = SystemClock.elapsedRealtime()
         val prevVHost = if (backupIdx > 0) OndaCdnHealthTracker.extractHost(lastVideoUrl) else ""
@@ -426,11 +460,12 @@ class OndaPlayerHost(
         lastVideoUrl = vUrl
         lastAudioUrl = aUrl
         playStartElapsedMs = SystemClock.elapsedRealtime()
-        val vHost = runCatching { Uri.parse(vUrl).host.orEmpty() }.getOrDefault("")
+        val vUri = Uri.parse(vUrl)
+        val vHost = vUri.host.orEmpty()
         val cid = if (useAltCodec && option.altCodecId > 0) option.altCodecId else option.codecId
         OndaDiagnostics.log("Player", "Start qn=${option.qn} codec=$cid durl=${option.isDurlFallback} host=$vHost bIdx=$backupIdx alt=$useAltCodec")
         val vSrc = ProgressiveMediaSource.Factory(dataSourceFactory)
-            .createMediaSource(MediaItem.fromUri(Uri.parse(vUrl)))
+            .createMediaSource(MediaItem.fromUri(vUri))
         val source = if (!option.isDurlFallback && aUrl.isNotBlank()) {
             val aSrc = ProgressiveMediaSource.Factory(dataSourceFactory)
                 .createMediaSource(MediaItem.fromUri(Uri.parse(aUrl)))
@@ -451,11 +486,13 @@ class OndaPlayerHost(
         val url = OndaCdnHealthTracker.selectStreamUrl(listOf(option.videoUrl) + option.backupVideoUrls, backupIdx, excludeHost = prevHost).ifBlank { option.videoUrl }
         lastVideoUrl = url
         lastAudioUrl = ""
+        playStartElapsedMs = SystemClock.elapsedRealtime()
         val isHls = url.contains(".m3u8", ignoreCase = true)
-        val hostName = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
+        val uri = Uri.parse(url)
+        val hostName = uri.host.orEmpty()
         OndaDiagnostics.log("Live", "Start hls=$isHls qn=${option.qn} host=$hostName bIdx=$backupIdx")
         val mediaItem = MediaItem.Builder()
-            .setUri(Uri.parse(url))
+            .setUri(uri)
             .setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
                     .setTargetOffsetMs(2_500L)
@@ -478,16 +515,19 @@ class OndaPlayerHost(
     }
 
     fun playExternalUrl(url: String, startPosMs: Long = 0L) {
-        _state.update { it.copy(isBuffering = true, errorMsg = null, playbackSpeed = 1.0f, realtimeBytesPerSec = 0L) }
+        _state.update { it.copy(isBuffering = true, errorMsg = null, playbackSpeed = 1.0f, realtimeBytesPerSec = 0L, durationMs = 0L, firstFrameRendered = false) }
         lastSampleBytes = transferredBytes.get()
         lastSampleTimeMs = SystemClock.elapsedRealtime()
+        lastVideoUrl = url
+        lastAudioUrl = ""
+        playStartElapsedMs = SystemClock.elapsedRealtime()
         val isHls = url.contains(".m3u8", ignoreCase = true)
         OndaDiagnostics.log("DLNA", "PlayExternal hls=$isHls uri=${url.take(80)}")
         val mediaItem = MediaItem.fromUri(Uri.parse(url))
         val source = if (isHls) {
-            HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+            HlsMediaSource.Factory(externalDataSourceFactory).createMediaSource(mediaItem)
         } else {
-            ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+            ProgressiveMediaSource.Factory(externalDataSourceFactory).createMediaSource(mediaItem)
         }
         exoPlayer.setMediaSource(source, startPosMs.coerceAtLeast(0L))
         exoPlayer.playbackParameters = PlaybackParameters(1.0f)
@@ -540,6 +580,8 @@ class OndaPlayerHost(
     }
 
     fun releaseSafely() {
+        if (!released.compareAndSet(false, true)) return
+        runCatching { exoPlayer.removeListener(playerListener) }
         runCatching { exoPlayer.pause() }
         runCatching { surfaceView?.let { exoPlayer.clearVideoSurfaceView(it) } }
         runCatching { exoPlayer.clearVideoSurface() }
@@ -550,17 +592,25 @@ class OndaPlayerHost(
     }
 
     companion object {
-        fun supportsHevcHardware(): Boolean = runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any {
-                !it.isEncoder && it.supportedTypes.any { t -> t.equals("video/hevc", ignoreCase = true) }
+        private fun hasHardwareDecoder(mimeType: String): Boolean = runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                if (info.isEncoder) return@any false
+                if (!info.supportedTypes.any { t -> t.equals(mimeType, ignoreCase = true) }) return@any false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    !info.isSoftwareOnly && info.isHardwareAccelerated
+                } else {
+                    val name = info.name.lowercase(Locale.ROOT)
+                    !name.startsWith("omx.google.") && !name.startsWith("c2.android.") && !name.contains(".sw.")
+                }
             }
         }.getOrDefault(false)
 
-        fun supportsDolbyVisionHardware(): Boolean = runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any {
-                !it.isEncoder && it.supportedTypes.any { t -> t.equals("video/dolby-vision", ignoreCase = true) }
-            }
-        }.getOrDefault(false)
+        private val hevcHwCached: Boolean by lazy { hasHardwareDecoder("video/hevc") }
+        private val dvHwCached: Boolean by lazy { hasHardwareDecoder("video/dolby-vision") }
+
+        fun supportsHevcHardware(): Boolean = hevcHwCached
+
+        fun supportsDolbyVisionHardware(): Boolean = dvHwCached
 
         fun supportsHdrHardware(context: Context): Boolean = runCatching {
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager

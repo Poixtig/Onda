@@ -2,13 +2,12 @@ package com.poixtig.onda.data.api
 
 import com.poixtig.onda.diag.OndaDiagnostics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import org.json.JSONObject
-
-
-
-
+import java.net.URLEncoder
 
 suspend fun BiliApiClient.likeVideo(bvid: String, like: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
     val st = prefs.settings.value
@@ -21,6 +20,7 @@ suspend fun BiliApiClient.likeVideo(bvid: String, like: Boolean): Result<Boolean
             .build()
         val req = baseReq("https://api.bilibili.com/x/web-interface/archive/like").post(form).build()
         httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val obj = JSONObject(resp.body?.string().orEmpty())
             val code = obj.optInt("code", -1)
             if (code == 0 || code == 65006) true
@@ -28,7 +28,6 @@ suspend fun BiliApiClient.likeVideo(bvid: String, like: Boolean): Result<Boolean
         }
     }
 }
-
 
 suspend fun BiliApiClient.dislikeVideo(bvid: String, dislike: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
     val st = prefs.settings.value
@@ -41,6 +40,7 @@ suspend fun BiliApiClient.dislikeVideo(bvid: String, dislike: Boolean): Result<B
             .build()
         val req = baseReq("https://api.bilibili.com/x/web-interface/archive/like").post(form).build()
         httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val obj = JSONObject(resp.body?.string().orEmpty())
             val code = obj.optInt("code", -1)
             if (code == 0 || code == 65006) true
@@ -49,22 +49,23 @@ suspend fun BiliApiClient.dislikeVideo(bvid: String, dislike: Boolean): Result<B
     }
 }
 
-
 suspend fun BiliApiClient.generateQrLogin(): Result<BiliQrSession> = withContext(Dispatchers.IO) {
     runCatching {
         val req = baseReq("https://passport.bilibili.com/x/passport-login/web/qrcode/generate").get().build()
         httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data") ?: error("获取二维码失败")
             BiliQrSession(data.getString("qrcode_key"), data.getString("url"))
         }
     }
 }
 
-
 suspend fun BiliApiClient.pollQrLogin(qrcodeKey: String): BiliQrPollResult = withContext(Dispatchers.IO) {
     runCatching {
-        val req = baseReq("https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=$qrcodeKey").get().build()
+        val encKey = URLEncoder.encode(qrcodeKey, "UTF-8")
+        val req = baseReq("https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=$encKey").get().build()
         httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use BiliQrPollResult(QrPollStatus.ERROR, "HTTP ${resp.code}")
             val setCookies = resp.headers("Set-Cookie")
             val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
             val code = data?.optInt("code", -1) ?: -1
@@ -87,7 +88,7 @@ suspend fun BiliApiClient.pollQrLogin(qrcodeKey: String): BiliQrPollResult = wit
                     if (sess.isNotBlank()) {
                         prefs.update { it.copy(sessdata = sess, biliJct = jct, dedeUserId = uid) }
                         OndaDiagnostics.log("Auth", "QR login success uid=$uid")
-                        ensureBootstrap()
+                        ensureBootstrap(forceNavRefresh = true)
                         BiliQrPollResult(QrPollStatus.SUCCESS, "登录成功")
                     } else {
                         BiliQrPollResult(QrPollStatus.ERROR, "未获取到会话 Cookie")
@@ -98,7 +99,6 @@ suspend fun BiliApiClient.pollQrLogin(qrcodeKey: String): BiliQrPollResult = wit
         }
     }.getOrElse { BiliQrPollResult(QrPollStatus.ERROR, it.message ?: "轮询异常") }
 }
-
 
 suspend fun BiliApiClient.tripleVideo(bvid: String): Result<String> = withContext(Dispatchers.IO) {
     val jct = prefs.settings.value.biliJct
@@ -112,6 +112,7 @@ suspend fun BiliApiClient.tripleVideo(bvid: String): Result<String> = withContex
             .build()
         val req = baseReq("https://api.bilibili.com/x/web-interface/archive/like/triple").post(body).build()
         httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val json = JSONObject(resp.body?.string().orEmpty())
             val code = json.optInt("code", -1)
             if (code == 0) {
@@ -128,48 +129,61 @@ suspend fun BiliApiClient.tripleVideo(bvid: String): Result<String> = withContex
     }
 }
 
-
 suspend fun BiliApiClient.fetchVideoRelation(bvid: String, aid: Long): BiliVideoRelation = withContext(Dispatchers.IO) {
     if (!prefs.settings.value.isLoggedIn || bvid.isBlank()) return@withContext BiliVideoRelation()
     ensureBootstrap()
-    val liked = runCatching {
-        val u = "https://api.bilibili.com/x/web-interface/archive/has/like?bvid=$bvid"
-        httpClient.newCall(baseReq(u).get().build()).execute().use { r ->
-            JSONObject(r.body?.string().orEmpty()).optInt("data", 0) == 1
+    val encBv = URLEncoder.encode(bvid, "UTF-8")
+    coroutineScope {
+        val likedDef = async(Dispatchers.IO) {
+            runCatching {
+                val u = "https://api.bilibili.com/x/web-interface/archive/has/like?bvid=$encBv"
+                httpClient.newCall(baseReq(u).get().build()).execute().use { r ->
+                    if (!r.isSuccessful) return@use false
+                    JSONObject(r.body?.string().orEmpty()).optInt("data", 0) == 1
+                }
+            }.getOrDefault(false)
         }
-    }.getOrDefault(false)
-    val coins = runCatching {
-        val u = "https://api.bilibili.com/x/web-interface/archive/coins?bvid=$bvid"
-        httpClient.newCall(baseReq(u).get().build()).execute().use { r ->
-            JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optInt("multiply", 0) ?: 0
+        val coinsDef = async(Dispatchers.IO) {
+            runCatching {
+                val u = "https://api.bilibili.com/x/web-interface/archive/coins?bvid=$encBv"
+                httpClient.newCall(baseReq(u).get().build()).execute().use { r ->
+                    if (!r.isSuccessful) return@use 0
+                    JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optInt("multiply", 0) ?: 0
+                }
+            }.getOrDefault(0)
         }
-    }.getOrDefault(0)
-    val fav = if (aid > 0L) runCatching {
-        val u = "https://api.bilibili.com/x/v2/fav/video/favoured?aid=$aid"
-        httpClient.newCall(baseReq(u).get().build()).execute().use { r ->
-            JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optBoolean("favoured", false) ?: false
+        val favDef = async(Dispatchers.IO) {
+            if (aid <= 0L) return@async false
+            runCatching {
+                val u = "https://api.bilibili.com/x/v2/fav/video/favoured?aid=$aid"
+                httpClient.newCall(baseReq(u).get().build()).execute().use { r ->
+                    if (!r.isSuccessful) return@use false
+                    JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optBoolean("favoured", false) ?: false
+                }
+            }.getOrDefault(false)
         }
-    }.getOrDefault(false) else false
-    BiliVideoRelation(liked = liked, coinCount = coins, favoured = fav)
+        BiliVideoRelation(liked = likedDef.await(), coinCount = coinsDef.await(), favoured = favDef.await())
+    }
 }
-
 
 suspend fun BiliApiClient.coinVideo(aid: Long, multiply: Int, selectLike: Boolean): Result<String> = withContext(Dispatchers.IO) {
     val st = prefs.settings.value
     if (!st.isLoggedIn || st.biliJct.isBlank()) return@withContext Result.failure(IllegalStateException("请先扫码登录再投币"))
     ensureBootstrap()
+    val clamped = multiply.coerceIn(1, 2)
     runCatching {
         val body = FormBody.Builder()
             .add("aid", aid.toString())
-            .add("multiply", multiply.coerceIn(1, 2).toString())
+            .add("multiply", clamped.toString())
             .add("select_like", if (selectLike) "1" else "0")
             .add("csrf", st.biliJct)
             .build()
         httpClient.newCall(baseReq("https://api.bilibili.com/x/web-interface/coin/add").post(body).build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val obj = JSONObject(resp.body?.string().orEmpty())
             val code = obj.optInt("code", -1)
             when (code) {
-                0 -> if (selectLike) "已投 $multiply 枚硬币并点赞" else "已投 $multiply 枚硬币"
+                0 -> if (selectLike) "已投 $clamped 枚硬币并点赞" else "已投 $clamped 枚硬币"
                 -104 -> error("硬币余额不足")
                 34005 -> error("该视频投币已达上限（最多 2 枚）")
                 -101 -> error("请先扫码登录")
@@ -179,7 +193,6 @@ suspend fun BiliApiClient.coinVideo(aid: Long, multiply: Int, selectLike: Boolea
     }
 }
 
-
 suspend fun BiliApiClient.fetchFavFoldersForVideo(aid: Long): Result<List<BiliFavFolderWithState>> = withContext(Dispatchers.IO) {
     val st = prefs.settings.value
     if (!st.isLoggedIn || st.dedeUserId.isBlank()) return@withContext Result.failure(IllegalStateException("请先扫码登录查看收藏夹"))
@@ -188,7 +201,9 @@ suspend fun BiliApiClient.fetchFavFoldersForVideo(aid: Long): Result<List<BiliFa
         val url = "https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${st.dedeUserId}&type=2&rid=$aid"
         httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("list") ?: return@use emptyList()
+            val root = JSONObject(resp.body?.string().orEmpty())
+            if (root.optInt("code", -1) != 0) error(root.optString("message").ifBlank { "获取收藏夹失败" })
+            val arr = root.optJSONObject("data")?.optJSONArray("list") ?: return@use emptyList()
             val out = ArrayList<BiliFavFolderWithState>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -207,7 +222,6 @@ suspend fun BiliApiClient.fetchFavFoldersForVideo(aid: Long): Result<List<BiliFa
     }
 }
 
-
 suspend fun BiliApiClient.updateVideoFavorites(aid: Long, addIds: List<Long>, delIds: List<Long>): Result<Boolean> = withContext(Dispatchers.IO) {
     val st = prefs.settings.value
     if (!st.isLoggedIn || st.biliJct.isBlank()) return@withContext Result.failure(IllegalStateException("请先扫码登录"))
@@ -220,6 +234,7 @@ suspend fun BiliApiClient.updateVideoFavorites(aid: Long, addIds: List<Long>, de
         if (addIds.isNotEmpty()) fb.add("add_media_ids", addIds.joinToString(","))
         if (delIds.isNotEmpty()) fb.add("del_media_ids", delIds.joinToString(","))
         httpClient.newCall(baseReq("https://api.bilibili.com/x/v3/fav/resource/deal").post(fb.build()).build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val obj = JSONObject(resp.body?.string().orEmpty())
             val code = obj.optInt("code", -1)
             if (code != 0) error(obj.optString("message").ifBlank { "收藏操作失败 ($code)" })

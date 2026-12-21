@@ -103,9 +103,11 @@ internal fun OndaPlayerDetailSheet(
                         scope.launch {
                             app.apiClient.likeVideo(bvid, nextLike)
                                 .onSuccess {
-                                    ui.liked = nextLike
+                                    if (ui.curCard?.bvid == bvid) {
+                                        ui.liked = nextLike
+                                        if (nextLike) ui.disliked = false
+                                    }
                                     if (nextLike) {
-                                        ui.disliked = false
                                         app.preferences.update { st -> st.copy(dislikedBvids = st.dislikedBvids.filter { it != bvid }) }
                                     }
                                     ui.showToast(if (nextLike) "已点赞" else "已取消点赞")
@@ -119,8 +121,19 @@ internal fun OndaPlayerDetailSheet(
                         scope.launch {
                             app.apiClient.dislikeVideo(bvid, nextDislike)
                                 .onSuccess {
-                                    ui.disliked = nextDislike
-                                    if (nextDislike) ui.liked = false
+                                    if (ui.curCard?.bvid == bvid) {
+                                        ui.disliked = nextDislike
+                                        if (nextDislike) ui.liked = false
+                                    }
+                                    app.preferences.update { st ->
+                                        st.copy(
+                                            dislikedBvids = if (nextDislike) {
+                                                (listOf(bvid) + st.dislikedBvids.filter { it != bvid }).take(120)
+                                            } else {
+                                                st.dislikedBvids.filter { it != bvid }
+                                            }
+                                        )
+                                    }
                                     ui.showToast(if (nextDislike) "已点踩，将减少类似推荐" else "已取消点踩")
                                 }
                                 .onFailure { ui.showToast(it.message ?: "点踩失败") }
@@ -135,8 +148,9 @@ internal fun OndaPlayerDetailSheet(
                 }
             }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item {
+                item(key = "detail_desc") {
                     val descScroll = rememberScrollState()
+                    val descScrollJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
                     var descFocused by remember { mutableStateOf(false) }
                     Column(
                         Modifier.fillMaxWidth()
@@ -147,13 +161,15 @@ internal fun OndaPlayerDetailSheet(
                                 when (ev.nativeKeyEvent.keyCode) {
                                     KeyEvent.KEYCODE_DPAD_DOWN -> {
                                         if (descScroll.value < descScroll.maxValue) {
-                                            scope.launch { descScroll.animateScrollBy(140f) }
+                                            descScrollJob[0]?.cancel()
+                                            descScrollJob[0] = scope.launch { descScroll.animateScrollBy(140f) }
                                             true
                                         } else false
                                     }
                                     KeyEvent.KEYCODE_DPAD_UP -> {
                                         if (descScroll.value > 0) {
-                                            scope.launch { descScroll.animateScrollBy(-140f) }
+                                            descScrollJob[0]?.cancel()
+                                            descScrollJob[0] = scope.launch { descScroll.animateScrollBy(-140f) }
                                             true
                                         } else false
                                     }
@@ -182,11 +198,11 @@ internal fun OndaPlayerDetailSheet(
                 }
                 val eps: List<BiliPageEpisode> = detail?.pages.orEmpty()
                 if (eps.size > 1) {
-                    item {
+                    item(key = "detail_eps") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("分 P 选集 (${eps.size})", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                                itemsIndexed(eps) { i, ep ->
+                                itemsIndexed(eps, key = { i, ep -> "dep_${ep.cid}_$i" }) { i, ep ->
                                     OndaFocusPill("P${ep.page} ${ep.partTitle}", active = (i == ui.activeEpIdx)) {
                                         ui.activeEpIdx = i
                                         ui.detailSheetOpen = false
@@ -197,18 +213,18 @@ internal fun OndaPlayerDetailSheet(
                     }
                 }
                 if (ui.relatedVideos.isNotEmpty()) {
-                    item {
+                    item(key = "detail_related") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("相关推荐 (${ui.relatedVideos.size})", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                itemsIndexed(ui.relatedVideos) { idx, item ->
+                                itemsIndexed(ui.relatedVideos, key = { idx, item -> "drel_${item.bvid}_${item.cid}_$idx" }) { idx, item ->
                                     var rf by remember { mutableStateOf(false) }
                                     Column(
                                         Modifier.width(180.dp)
                                             .onFocusChanged { rf = it.isFocused }
                                             .focusable()
                                             .onPreviewKeyEvent { ev ->
-                                                if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                                                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                                     ui.queue = ui.relatedVideos
                                                     ui.activeEpIdx = 0
                                                     ui.currentIdx = idx

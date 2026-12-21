@@ -3,22 +3,30 @@ package com.poixtig.onda.cast
 import android.content.Context
 import android.media.AudioManager
 import android.net.wifi.WifiManager
+import android.os.Build
+import android.util.Xml
+import com.poixtig.onda.BuildConfig
 import com.poixtig.onda.diag.OndaDiagnostics
+import com.poixtig.onda.diag.OndaNetworkUtil
+import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.StringReader
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class OndaDlnaSnapshot(
     val isActive: Boolean = false,
@@ -48,30 +56,135 @@ class OndaDlnaCastReceiver(
     private val callbacks: OndaDlnaCallbacks,
     private val friendlyName: String = "Onda"
 ) {
-    companion object {
+    internal companion object {
         private const val SSDP_ADDR = "239.255.255.250"
         private const val SSDP_PORT = 1900
-        private const val DEVICE_UUID = "6272696f-7476-4d65-6469-6152656e6465"
-        private const val UDN = "uuid:$DEVICE_UUID"
-        private const val SERVER_HEADER = "Linux/4.19 UPnP/1.0 OndaTV/1.3"
-        private val SUPPORTED_TARGETS = listOf(
-            "upnp:rootdevice",
-            UDN,
-            "urn:schemas-upnp-org:device:MediaRenderer:1",
-            "urn:schemas-upnp-org:service:AVTransport:1",
-            "urn:schemas-upnp-org:service:RenderingControl:1",
-            "urn:schemas-upnp-org:service:ConnectionManager:1"
-        )
+        private const val MAX_HTTP_BODY_BYTES = 262_144
+        private val SERVER_HEADER = "Linux/4.19 UPnP/1.0 OndaTV/${BuildConfig.VERSION_NAME}"
+        private val SAFE_ACTION_REGEX = Regex("^[A-Za-z0-9_]{1,64}$")
+        private val NUM_ENTITY_REGEX = Regex("&#(x?[0-9a-fA-F]+);")
+
+        private fun getOrCreateDeviceUuid(context: Context): String {
+            val sp = context.applicationContext.getSharedPreferences("onda_dlna_meta", Context.MODE_PRIVATE)
+            val saved = sp.getString("device_uuid", "").orEmpty()
+            if (saved.isNotBlank()) return saved
+            val generated = UUID.randomUUID().toString()
+            sp.edit().putString("device_uuid", generated).apply()
+            return generated
+        }
+
+        fun isAllowedMediaUri(uriStr: String): Boolean {
+            val trimmed = uriStr.trim()
+            if (trimmed.isEmpty()) return false
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+            if (scheme != "http" && scheme != "https") return false
+            val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+            if (host.isBlank() || host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0") return false
+            // Block cloud metadata link-local endpoint
+            if (host == "169.254.169.254") return false
+            return true
+        }
+
+        fun sanitizeSoapTagName(action: String): String {
+            val trimmed = action.trim()
+            return if (SAFE_ACTION_REGEX.matches(trimmed)) "${trimmed}Response" else "ActionResponse"
+        }
+
+        fun unescapeXml(s: String): String {
+            if (!s.contains('&')) return s
+            var out = NUM_ENTITY_REGEX.replace(s) { m ->
+                val token = m.groupValues[1]
+                val code = if (token.startsWith("x", ignoreCase = true)) {
+                    token.substring(1).toIntOrNull(16)
+                } else {
+                    token.toIntOrNull(10)
+                }
+                if (code != null && code in 1..0x10FFFF) String(Character.toChars(code)) else m.value
+            }
+            out = out.replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&")
+            return out
+        }
+
+        fun escapeXml(s: String): String = s
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
+
+        fun extractXmlTagPull(xml: String, targetLocalName: String): String? {
+            if (xml.isBlank()) return null
+            return runCatching {
+                val parser = Xml.newPullParser()
+                runCatching { parser.setFeature("http://xmlpull.org/v1/doc/features.html#process-docdecl", false) }
+                parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+                parser.setInput(StringReader(xml))
+                var event = parser.eventType
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    if (event == XmlPullParser.START_TAG) {
+                        val name = parser.name.orEmpty()
+                        if (name.equals(targetLocalName, ignoreCase = true)) {
+                            return@runCatching parser.nextText()
+                        }
+                    }
+                    event = parser.next()
+                }
+                null
+            }.getOrNull()
+        }
+
+        fun formatMsToHms(ms: Long): String {
+            val totalSec = (ms.coerceAtLeast(0L) / 1000L)
+            return String.format(Locale.US, "%02d:%02d:%02d", totalSec / 3600L, (totalSec % 3600L) / 60L, totalSec % 60L)
+        }
+
+        fun parseHmsToMs(hms: String): Long {
+            val trimmed = hms.trim()
+            val dotIdx = trimmed.indexOf('.')
+            val base = if (dotIdx >= 0) trimmed.substring(0, dotIdx) else trimmed
+            val fracMs = if (dotIdx >= 0) {
+                val frac = trimmed.substring(dotIdx + 1).takeWhile { it.isDigit() }.padEnd(3, '0').take(3)
+                frac.toLongOrNull() ?: 0L
+            } else 0L
+            val parts = base.split(":")
+            if (parts.size != 3) return -1L
+            val h = parts[0].toLongOrNull() ?: return -1L
+            val m = parts[1].toLongOrNull() ?: return -1L
+            val s = parts[2].toLongOrNull() ?: return -1L
+            if (h < 0L || m !in 0L..59L || s !in 0L..59L) return -1L
+            return (h * 3600L + m * 60L + s) * 1000L + fracMs
+        }
     }
 
+    private val udn = "uuid:${getOrCreateDeviceUuid(context)}"
+    private val supportedTargets = listOf(
+        "upnp:rootdevice",
+        udn,
+        "urn:schemas-upnp-org:device:MediaRenderer:1",
+        "urn:schemas-upnp-org:service:AVTransport:1",
+        "urn:schemas-upnp-org:service:RenderingControl:1",
+        "urn:schemas-upnp-org:service:ConnectionManager:1"
+    )
+
     private val running = AtomicBoolean(false)
-    private var serverSocket: ServerSocket? = null
-    private var multicastSocket: MulticastSocket? = null
-    private var multicastLock: WifiManager.MulticastLock? = null
+    private val startGen = AtomicInteger(0)
+    @Volatile private var ssdpReady = false
+    @Volatile private var serverSocket: ServerSocket? = null
+    @Volatile private var multicastSocket: MulticastSocket? = null
+    @Volatile private var multicastLock: WifiManager.MulticastLock? = null
     private val lifecycleLock = Any()
     @Volatile private var announcerThread: Thread? = null
-    private val ioPool = Executors.newFixedThreadPool(6) { r ->
-        Thread(r, "onda-dlna").apply { isDaemon = true }
+    // Dedicated executors isolate blocking SSDP/accept/announcer loops from client HTTP requests.
+    private val loopPool = Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "onda-dlna-loop").apply { isDaemon = true }
+    }
+    private val httpWorkerPool = Executors.newFixedThreadPool(6) { r ->
+        Thread(r, "onda-dlna-http").apply { isDaemon = true }
     }
 
     @Volatile var boundPort: Int = 0
@@ -84,77 +197,108 @@ class OndaDlnaCastReceiver(
 
     fun statusSummary(): String {
         if (!running.get()) return "已关闭"
-        val ip = boundIp.ifBlank { findLanIpv4() }
-        return if (ip.isNotBlank() && boundPort > 0) "待机中 ($ip)" else "等待局域网"
+        val ip = boundIp
+        return when {
+            ip.isNotBlank() && boundPort > 0 && ssdpReady -> "待机中 ($ip)"
+            ip.isNotBlank() && boundPort > 0 -> "发现受限 ($ip)"
+            else -> "等待局域网"
+        }
     }
 
     fun start() {
+        val gen: Int
         synchronized(lifecycleLock) {
             if (!running.compareAndSet(false, true)) return
+            gen = startGen.incrementAndGet()
         }
-        ioPool.execute {
-            synchronized(lifecycleLock) {
-                if (!running.get()) return@execute
-            }
+        loopPool.execute {
+            val ss: ServerSocket
             try {
-                val ss = runCatching { ServerSocket(49153) }.getOrElse { ServerSocket(0) }
-                ss.reuseAddress = true
-                serverSocket = ss
-                boundPort = ss.localPort
-                boundIp = findLanIpv4()
-
-                runCatching {
-                    val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                    multicastLock = wm?.createMulticastLock("onda_dlna_ssdp")?.apply {
-                        setReferenceCounted(false)
-                        acquire()
-                    }
-                }
-
-                OndaDiagnostics.log("DLNA", "Started friendly='$friendlyName' ip=$boundIp port=$boundPort")
-                ioPool.execute { runHttpLoop(ss) }
-                ioPool.execute { runSsdpLoop() }
-                ioPool.execute { runAliveAnnouncer() }
+                ss = bindServerSocket()
             } catch (e: Exception) {
                 OndaDiagnostics.log("DLNA", "Start failed: ${e.javaClass.simpleName}: ${e.message}")
                 stop()
+                return@execute
+            }
+            val stillCurrent = synchronized(lifecycleLock) {
+                if (!running.get() || startGen.get() != gen) {
+                    false
+                } else {
+                    serverSocket = ss
+                    boundPort = ss.localPort
+                    boundIp = OndaNetworkUtil.findLanIpv4().orEmpty()
+                    runCatching {
+                        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                        multicastLock = wm?.createMulticastLock("onda_dlna_ssdp")?.apply {
+                            setReferenceCounted(false)
+                            acquire()
+                        }
+                    }
+                    true
+                }
+            }
+            if (!stillCurrent) {
+                runCatching { ss.close() }
+                return@execute
+            }
+            OndaDiagnostics.log("DLNA", "Started friendly='$friendlyName' ip=$boundIp port=$boundPort")
+            loopPool.execute { runHttpLoop(ss, gen) }
+            loopPool.execute { runSsdpLoop(gen) }
+            loopPool.execute { runAliveAnnouncer(gen) }
+        }
+    }
+
+    private fun bindServerSocket(): ServerSocket {
+        return runCatching {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(49153))
+            }
+        }.getOrElse {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(0))
             }
         }
     }
 
     fun stop() {
+        val prevPort: Int
         synchronized(lifecycleLock) {
             if (!running.compareAndSet(true, false)) return
+            startGen.incrementAndGet()
+            ssdpReady = false
             announcerThread?.interrupt()
             announcerThread = null
             val ms = multicastSocket; multicastSocket = null
             val ss = serverSocket; serverSocket = null
             val ml = multicastLock; multicastLock = null
-            val prevPort = boundPort
+            prevPort = boundPort
             boundPort = 0
             runCatching { ms?.close() }
             runCatching { ss?.close() }
             runCatching { if (ml?.isHeld == true) ml.release() }
-            runCatching {
-                if (!ioPool.isShutdown) {
-                    ioPool.execute {
-                        runCatching { sendSsdpNotify("ssdp:byebye", prevPort) }
-                    }
+        }
+        runCatching {
+            if (!httpWorkerPool.isShutdown && prevPort > 0) {
+                httpWorkerPool.execute {
+                    runCatching { sendSsdpNotify("ssdp:byebye", prevPort) }
                 }
             }
-            OndaDiagnostics.log("DLNA", "Stopped")
         }
+        OndaDiagnostics.log("DLNA", "Stopped")
     }
 
     fun shutdown() {
         stop()
-        runCatching { ioPool.shutdown() }
+        runCatching { loopPool.shutdownNow() }
+        runCatching { httpWorkerPool.shutdown() }
     }
 
-    private fun runAliveAnnouncer() {
+    private fun runAliveAnnouncer(gen: Int) {
         announcerThread = Thread.currentThread()
-        while (running.get()) {
-            val ip = findLanIpv4()
+        while (running.get() && startGen.get() == gen) {
+            val ip = OndaNetworkUtil.findLanIpv4().orEmpty()
             if (ip.isNotBlank()) boundIp = ip
             runCatching { sendSsdpNotify("ssdp:alive") }
             try {
@@ -166,14 +310,14 @@ class OndaDlnaCastReceiver(
     }
 
     private fun sendSsdpNotify(nts: String, portOverride: Int = boundPort) {
-        val ip = boundIp.ifBlank { findLanIpv4() }
+        val ip = boundIp.ifBlank { OndaNetworkUtil.findLanIpv4().orEmpty() }
         val port = portOverride
         if (ip.isBlank() || port <= 0) return
         val location = "http://$ip:$port/description.xml"
         val group = InetAddress.getByName(SSDP_ADDR)
         DatagramSocket().use { sock ->
-            for (nt in SUPPORTED_TARGETS) {
-                val usn = if (nt == UDN) UDN else "$UDN::$nt"
+            for (nt in supportedTargets) {
+                val usn = if (nt == udn) udn else "$udn::$nt"
                 val msg = buildString {
                     append("NOTIFY * HTTP/1.1\r\n")
                     append("HOST: $SSDP_ADDR:$SSDP_PORT\r\n")
@@ -190,24 +334,52 @@ class OndaDlnaCastReceiver(
         }
     }
 
-    private fun runSsdpLoop() {
+    private fun findPreferredMulticastInterface(): NetworkInterface? = runCatching {
+        val all = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .filter { it.isUp && !it.isLoopback && it.supportsMulticast() }
+        all.sortedByDescending { iface ->
+            val n = iface.name.lowercase(Locale.ROOT)
+            when {
+                n.startsWith("wlan") -> 3
+                n.startsWith("eth") -> 2
+                n.startsWith("en") -> 1
+                else -> 0
+            }
+        }.firstOrNull()
+    }.getOrNull()
+
+    private fun runSsdpLoop(gen: Int) {
         var ms: MulticastSocket? = null
         try {
+            val groupAddr = InetAddress.getByName(SSDP_ADDR)
             ms = MulticastSocket(null).apply {
                 reuseAddress = true
                 bind(InetSocketAddress(SSDP_PORT))
-                joinGroup(InetAddress.getByName(SSDP_ADDR))
+                val netIf = findPreferredMulticastInterface()
+                if (netIf != null) {
+                    joinGroup(InetSocketAddress(groupAddr, SSDP_PORT), netIf)
+                } else {
+                    @Suppress("DEPRECATION")
+                    joinGroup(groupAddr)
+                }
             }
-            multicastSocket = ms
+            synchronized(lifecycleLock) {
+                if (!running.get() || startGen.get() != gen) {
+                    runCatching { ms.close() }
+                    return
+                }
+                multicastSocket = ms
+                ssdpReady = true
+            }
             val buf = ByteArray(4096)
-            while (running.get()) {
+            while (running.get() && startGen.get() == gen) {
                 val pkt = DatagramPacket(buf, buf.size)
                 ms.receive(pkt)
                 val text = String(pkt.data, pkt.offset, pkt.length, StandardCharsets.UTF_8)
                 if (!text.startsWith("M-SEARCH", ignoreCase = true)) continue
                 val st = extractHeader(text, "ST") ?: continue
                 if (st.equals("ssdp:all", ignoreCase = true) ||
-                    SUPPORTED_TARGETS.any { it.equals(st, ignoreCase = true) }
+                    supportedTargets.any { it.equals(st, ignoreCase = true) }
                 ) {
                     val replyTarget = if (st.equals("ssdp:all", ignoreCase = true)) {
                         "urn:schemas-upnp-org:device:MediaRenderer:1"
@@ -216,7 +388,8 @@ class OndaDlnaCastReceiver(
                 }
             }
         } catch (e: Exception) {
-            if (running.get()) {
+            ssdpReady = false
+            if (running.get() && startGen.get() == gen) {
                 OndaDiagnostics.log("DLNA", "SSDP loop err: ${e.javaClass.simpleName}: ${e.message}")
             }
         } finally {
@@ -225,12 +398,11 @@ class OndaDlnaCastReceiver(
     }
 
     private fun replyToSearch(destAddr: InetAddress, destPort: Int, st: String) {
-        val ip = findLanIpv4().ifBlank { boundIp }
+        val ip = boundIp.ifBlank { OndaNetworkUtil.findLanIpv4().orEmpty() }
         val port = boundPort
         if (ip.isBlank() || port <= 0) return
-        boundIp = ip
         val location = "http://$ip:$port/description.xml"
-        val usn = if (st == UDN) UDN else "$UDN::$st"
+        val usn = if (st == udn) udn else "$udn::$st"
         val resp = buildString {
             append("HTTP/1.1 200 OK\r\n")
             append("CACHE-CONTROL: max-age=1800\r\n")
@@ -248,104 +420,151 @@ class OndaDlnaCastReceiver(
         }
     }
 
-    private fun runHttpLoop(ss: ServerSocket) {
-        while (running.get() && !ss.isClosed) {
+    private fun runHttpLoop(ss: ServerSocket, gen: Int) {
+        while (running.get() && startGen.get() == gen && !ss.isClosed) {
             try {
                 val client = ss.accept()
-                ioPool.execute { handleHttpClient(client) }
+                if (!OndaNetworkUtil.isPrivateOrLoopbackPeer(client.inetAddress)) {
+                    runCatching { client.close() }
+                    continue
+                }
+                httpWorkerPool.execute { handleHttpClient(client) }
             } catch (e: Exception) {
-                if (running.get()) {
+                if (running.get() && startGen.get() == gen) {
                     OndaDiagnostics.log("DLNA", "HTTP accept err: ${e.message}")
                 }
             }
         }
     }
 
+    private fun readChunkedBody(input: BufferedInputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val sizeLine = OndaNetworkUtil.readBoundedAsciiLine(input, 128) ?: return null
+            val chunkSize = sizeLine.substringBefore(';').trim().toIntOrNull(16) ?: return null
+            if (chunkSize < 0) return null
+            if (chunkSize == 0) {
+                // Consume trailing empty line / trailers
+                repeat(16) {
+                    val tail = OndaNetworkUtil.readBoundedAsciiLine(input, 1024) ?: return out.toByteArray()
+                    if (tail.isEmpty()) return out.toByteArray()
+                }
+                return out.toByteArray()
+            }
+            if (out.size() + chunkSize > maxBytes) return null
+            val buf = ByteArray(chunkSize)
+            var got = 0
+            while (got < chunkSize) {
+                val n = input.read(buf, got, chunkSize - got)
+                if (n < 0) return null
+                got += n
+            }
+            out.write(buf)
+            // Consume CRLF after chunk
+            OndaNetworkUtil.readBoundedAsciiLine(input, 16)
+        }
+    }
+
     private fun handleHttpClient(socket: Socket) {
         socket.use { s ->
-            s.soTimeout = 5_000
-            val input = BufferedInputStream(s.getInputStream())
-            val headerBytes = ByteArrayOutputStream()
-            var prev3 = 0; var prev2 = 0; var prev1 = 0
-            while (headerBytes.size() < 16_384) {
-                val b = input.read()
-                if (b == -1) break
-                headerBytes.write(b)
-                if (prev3 == '\r'.code && prev2 == '\n'.code && prev1 == '\r'.code && b == '\n'.code) break
-                prev3 = prev2; prev2 = prev1; prev1 = b
-            }
-            val headerStr = headerBytes.toString("UTF-8")
-            val lines = headerStr.split("\r\n")
-            val reqLine = lines.firstOrNull().orEmpty()
-            val parts = reqLine.split(" ")
-            if (parts.size < 2) return
-            val method = parts[0].uppercase(Locale.US)
-            val path = parts[1].substringBefore('?')
+            runCatching {
+                s.soTimeout = 5_000
+                val input = BufferedInputStream(s.getInputStream())
+                val reqLine = OndaNetworkUtil.readBoundedAsciiLine(input, 4096) ?: return
+                val parts = reqLine.split(" ")
+                if (parts.size < 2) return
+                val method = parts[0].uppercase(Locale.US)
+                val path = parts[1].substringBefore('?')
 
-            val headers = HashMap<String, String>()
-            for (i in 1 until lines.size) {
-                val idx = lines[i].indexOf(':')
-                if (idx > 0) {
-                    headers[lines[i].substring(0, idx).trim().lowercase(Locale.US)] =
-                        lines[i].substring(idx + 1).trim()
+                val headers = HashMap<String, String>()
+                var headerCount = 0
+                while (headerCount < 64) {
+                    val line = OndaNetworkUtil.readBoundedAsciiLine(input, 4096) ?: break
+                    if (line.isEmpty()) break
+                    val idx = line.indexOf(':')
+                    if (idx > 0) {
+                        headers[line.substring(0, idx).trim().lowercase(Locale.US)] =
+                            line.substring(idx + 1).trim()
+                    }
+                    headerCount++
                 }
-            }
-            val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 262_144) ?: 0
-            val bodyBytes = ByteArray(contentLength)
-            var readTotal = 0
-            while (readTotal < contentLength) {
-                val n = input.read(bodyBytes, readTotal, contentLength - readTotal)
-                if (n <= 0) break
-                readTotal += n
-            }
-            val body = String(bodyBytes, 0, readTotal, StandardCharsets.UTF_8)
 
-            val out = s.getOutputStream()
-            when {
-                method == "SUBSCRIBE" -> {
-                    val resp = "HTTP/1.1 200 OK\r\nSID: uuid:onda-sub-1\r\nTIMEOUT: Second-1800\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    out.write(resp.toByteArray(StandardCharsets.UTF_8))
+                val out = s.getOutputStream()
+                val te = headers["transfer-encoding"].orEmpty().lowercase(Locale.ROOT)
+                val body = if (te.contains("chunked")) {
+                    val bytes = readChunkedBody(input, MAX_HTTP_BODY_BYTES)
+                    if (bytes == null) {
+                        out.write("HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                        out.flush()
+                        return
+                    }
+                    String(bytes, StandardCharsets.UTF_8)
+                } else {
+                    val rawLen = headers["content-length"]?.toIntOrNull() ?: 0
+                    if (rawLen < 0 || rawLen > MAX_HTTP_BODY_BYTES) {
+                        out.write("HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                        out.flush()
+                        return
+                    }
+                    val bodyBytes = ByteArray(rawLen)
+                    var readTotal = 0
+                    while (readTotal < rawLen) {
+                        val n = input.read(bodyBytes, readTotal, rawLen - readTotal)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        readTotal += n
+                    }
+                    String(bodyBytes, 0, readTotal, StandardCharsets.UTF_8)
                 }
-                method == "UNSUBSCRIBE" -> {
-                    val resp = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    out.write(resp.toByteArray(StandardCharsets.UTF_8))
+
+                when {
+                    method == "SUBSCRIBE" -> {
+                        val resp = "HTTP/1.1 200 OK\r\nSID: uuid:onda-sub-1\r\nTIMEOUT: Second-1800\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        out.write(resp.toByteArray(StandardCharsets.UTF_8))
+                    }
+                    method == "UNSUBSCRIBE" -> {
+                        val resp = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        out.write(resp.toByteArray(StandardCharsets.UTF_8))
+                    }
+                    method == "GET" && path == "/description.xml" -> writeXmlResponse(out, buildDeviceDescriptionXml())
+                    method == "GET" && path == "/AVTransport.xml" -> writeXmlResponse(out, ONDA_AV_TRANSPORT_SCPD)
+                    method == "GET" && path == "/RenderingControl.xml" -> writeXmlResponse(out, ONDA_RENDERING_CONTROL_SCPD)
+                    method == "GET" && path == "/ConnectionManager.xml" -> writeXmlResponse(out, ONDA_CONNECTION_MANAGER_SCPD)
+                    method == "POST" && path.contains("AVTransport", ignoreCase = true) -> {
+                        val action = headers["soapaction"].orEmpty().trim('"').substringAfterLast('#', "")
+                        writeXmlResponse(out, handleAvTransportAction(action, body))
+                    }
+                    method == "POST" && path.contains("RenderingControl", ignoreCase = true) -> {
+                        val action = headers["soapaction"].orEmpty().trim('"').substringAfterLast('#', "")
+                        writeXmlResponse(out, handleRenderingControlAction(action, body))
+                    }
+                    method == "POST" && path.contains("ConnectionManager", ignoreCase = true) -> {
+                        val action = headers["soapaction"].orEmpty().trim('"').substringAfterLast('#', "")
+                        writeXmlResponse(out, handleConnectionManagerAction(action))
+                    }
+                    else -> {
+                        out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                    }
                 }
-                method == "GET" && path == "/description.xml" -> writeXmlResponse(out, buildDeviceDescriptionXml())
-                method == "GET" && path == "/AVTransport.xml" -> writeXmlResponse(out, ONDA_AV_TRANSPORT_SCPD)
-                method == "GET" && path == "/RenderingControl.xml" -> writeXmlResponse(out, ONDA_RENDERING_CONTROL_SCPD)
-                method == "GET" && path == "/ConnectionManager.xml" -> writeXmlResponse(out, ONDA_CONNECTION_MANAGER_SCPD)
-                method == "POST" && path.contains("AVTransport", ignoreCase = true) -> {
-                    val action = headers["soapaction"].orEmpty().trim('"').substringAfterLast('#', "")
-                    writeXmlResponse(out, handleAvTransportAction(action, body))
-                }
-                method == "POST" && path.contains("RenderingControl", ignoreCase = true) -> {
-                    val action = headers["soapaction"].orEmpty().trim('"').substringAfterLast('#', "")
-                    writeXmlResponse(out, handleRenderingControlAction(action, body))
-                }
-                method == "POST" && path.contains("ConnectionManager", ignoreCase = true) -> {
-                    val action = headers["soapaction"].orEmpty().trim('"').substringAfterLast('#', "")
-                    writeXmlResponse(out, handleConnectionManagerAction(action))
-                }
-                else -> {
-                    out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
-                }
+                out.flush()
             }
-            out.flush()
         }
     }
 
     private fun handleAvTransportAction(action: String, body: String): String {
         val svc = "urn:schemas-upnp-org:service:AVTransport:1"
-        val snap = callbacks.getSnapshot()
         return when (action) {
             "SetAVTransportURI" -> {
-                val uri = unescapeXml(extractXmlTag(body, "CurrentURI").orEmpty()).trim()
-                val rawMeta = unescapeXml(extractXmlTag(body, "CurrentURIMetaData").orEmpty())
-                val title = unescapeXml(extractXmlTag(rawMeta, "dc:title") ?: extractXmlTag(rawMeta, "title") ?: "").trim()
-                if (uri.isNotBlank()) {
+                // XmlPullParser already unescapes XML entities once; do not double-unescape dc:title.
+                val uri = (extractXmlTagPull(body, "CurrentURI") ?: "").trim()
+                val rawMeta = extractXmlTagPull(body, "CurrentURIMetaData").orEmpty()
+                val title = (extractXmlTagPull(rawMeta, "title") ?: "").trim()
+                if (isAllowedMediaUri(uri)) {
                     lastSetUri = uri
                     OndaDiagnostics.log("DLNA", "SetAVTransportURI title='${title.take(30)}' uri=${uri.take(80)}")
                     callbacks.onSetMediaUri(uri, title)
+                } else if (uri.isNotBlank()) {
+                    OndaDiagnostics.log("DLNA", "Rejected disallowed URI scheme/host: ${uri.take(60)}")
                 }
                 soapEnvelope(svc, "SetAVTransportURIResponse", "")
             }
@@ -365,7 +584,7 @@ class OndaDlnaCastReceiver(
                 soapEnvelope(svc, "StopResponse", "")
             }
             "Seek" -> {
-                val target = extractXmlTag(body, "Target").orEmpty().trim()
+                val target = extractXmlTagPull(body, "Target").orEmpty().trim()
                 val ms = parseHmsToMs(target)
                 if (ms >= 0L) {
                     OndaDiagnostics.log("DLNA", "Seek target=$target (${ms}ms)")
@@ -374,6 +593,7 @@ class OndaDlnaCastReceiver(
                 soapEnvelope(svc, "SeekResponse", "")
             }
             "GetTransportInfo" -> {
+                val snap = callbacks.getSnapshot()
                 val state = when {
                     !snap.isActive -> "STOPPED"
                     snap.isBuffering -> "TRANSITIONING"
@@ -388,6 +608,7 @@ class OndaDlnaCastReceiver(
                 )
             }
             "GetPositionInfo" -> {
+                val snap = callbacks.getSnapshot()
                 val durStr = formatMsToHms(snap.durationMs)
                 val posStr = formatMsToHms(snap.positionMs)
                 val uriEsc = escapeXml(snap.currentUri.ifBlank { lastSetUri })
@@ -404,6 +625,7 @@ class OndaDlnaCastReceiver(
                 )
             }
             "GetMediaInfo" -> {
+                val snap = callbacks.getSnapshot()
                 val durStr = formatMsToHms(snap.durationMs)
                 val uriEsc = escapeXml(snap.currentUri.ifBlank { lastSetUri })
                 soapEnvelope(
@@ -425,7 +647,7 @@ class OndaDlnaCastReceiver(
                 svc, "GetTransportSettingsResponse",
                 "<PlayMode>NORMAL</PlayMode><RecQualityMode>NOT_IMPLEMENTED</RecQualityMode>"
             )
-            else -> soapEnvelope(svc, "${action.ifBlank { "Action" }}Response", "")
+            else -> soapEnvelope(svc, sanitizeSoapTagName(action), "")
         }
     }
 
@@ -440,16 +662,19 @@ class OndaDlnaCastReceiver(
                 soapEnvelope(svc, "GetVolumeResponse", "<CurrentVolume>$pct</CurrentVolume>")
             }
             "SetVolume" -> {
-                val desired = extractXmlTag(body, "DesiredVolume")?.toIntOrNull()?.coerceIn(0, 100)
+                val desired = extractXmlTagPull(body, "DesiredVolume")?.trim()?.toIntOrNull()?.coerceIn(0, 100)
                 if (desired != null && am != null) {
                     val target = ((desired * maxVol) / 100f).toInt().coerceIn(0, maxVol)
                     runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
                 }
                 soapEnvelope(svc, "SetVolumeResponse", "")
             }
-            "GetMute" -> soapEnvelope(svc, "GetMuteResponse", "<CurrentMute>${if (curVol == 0) "1" else "0"}</CurrentMute>")
+            "GetMute" -> {
+                val muted = am?.isStreamMute(AudioManager.STREAM_MUSIC) == true || curVol == 0
+                soapEnvelope(svc, "GetMuteResponse", "<CurrentMute>${if (muted) "1" else "0"}</CurrentMute>")
+            }
             "SetMute" -> {
-                val desired = extractXmlTag(body, "DesiredMute")?.trim()
+                val desired = extractXmlTagPull(body, "DesiredMute")?.trim()
                 if (desired != null && am != null) {
                     val mute = desired == "1" || desired.equals("true", ignoreCase = true)
                     runCatching {
@@ -462,7 +687,7 @@ class OndaDlnaCastReceiver(
                 }
                 soapEnvelope(svc, "SetMuteResponse", "")
             }
-            else -> soapEnvelope(svc, "${action.ifBlank { "Action" }}Response", "")
+            else -> soapEnvelope(svc, sanitizeSoapTagName(action), "")
         }
     }
 
@@ -474,7 +699,7 @@ class OndaDlnaCastReceiver(
                 "<Source></Source><Sink>http-get:*:video/mp4:*,http-get:*:application/vnd.apple.mpegurl:*,http-get:*:video/*:*,http-get:*:audio/*:*,http-get:*:*:*</Sink>"
             )
             "GetCurrentConnectionIDs" -> soapEnvelope(svc, "GetCurrentConnectionIDsResponse", "<ConnectionIDs>0</ConnectionIDs>")
-            else -> soapEnvelope(svc, "${action.ifBlank { "Action" }}Response", "")
+            else -> soapEnvelope(svc, sanitizeSoapTagName(action), "")
         }
     }
 
@@ -503,8 +728,8 @@ class OndaDlnaCastReceiver(
     <friendlyName>${escapeXml(friendlyName)}</friendlyName>
     <manufacturer>Onda</manufacturer>
     <modelName>Onda</modelName>
-    <modelNumber>1.3</modelNumber>
-    <UDN>$UDN</UDN>
+    <modelNumber>${escapeXml(BuildConfig.VERSION_NAME)}</modelNumber>
+    <UDN>$udn</UDN>
     <serviceList>
       <service>
         <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
@@ -531,24 +756,6 @@ class OndaDlnaCastReceiver(
   </device>
 </root>"""
 
-    private fun findLanIpv4(): String = runCatching {
-        val candidates = mutableListOf<Pair<String, String>>()
-        val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching ""
-        while (ifaces.hasMoreElements()) {
-            val ni = ifaces.nextElement()
-            if (!ni.isUp || ni.isLoopback) continue
-            val addrs = ni.inetAddresses
-            while (addrs.hasMoreElements()) {
-                val a = addrs.nextElement()
-                if (a is Inet4Address && !a.isLoopbackAddress && a.isSiteLocalAddress) {
-                    candidates.add(ni.name to a.hostAddress.orEmpty())
-                }
-            }
-        }
-        candidates.firstOrNull { it.first.startsWith("wlan") || it.first.startsWith("eth") }?.second
-            ?: candidates.firstOrNull()?.second.orEmpty()
-    }.getOrDefault("")
-
     private fun extractHeader(packet: String, name: String): String? {
         for (line in packet.split("\r\n", "\n")) {
             val idx = line.indexOf(':')
@@ -557,33 +764,6 @@ class OndaDlnaCastReceiver(
             }
         }
         return null
-    }
-
-    private fun extractXmlTag(xml: String, tag: String): String? {
-        val pattern = Regex("<(?:[\\w-]+:)?${Regex.escape(tag)}(?:\\s[^>]*)?>(.*?)</(?:[\\w-]+:)?${Regex.escape(tag)}>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        return pattern.find(xml)?.groupValues?.getOrNull(1)
-    }
-
-    private fun unescapeXml(s: String): String = s
-        .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-        .replace("&quot;", "\"").replace("&apos;", "'")
-
-    private fun escapeXml(s: String): String = s
-        .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        .replace("\"", "&quot;").replace("'", "&apos;")
-
-    private fun formatMsToHms(ms: Long): String {
-        val totalSec = (ms.coerceAtLeast(0L) / 1000L)
-        return String.format(Locale.US, "%02d:%02d:%02d", totalSec / 3600L, (totalSec % 3600L) / 60L, totalSec % 60L)
-    }
-
-    private fun parseHmsToMs(hms: String): Long {
-        val parts = hms.substringBefore('.').split(":")
-        if (parts.size != 3) return -1L
-        val h = parts[0].toLongOrNull() ?: return -1L
-        val m = parts[1].toLongOrNull() ?: return -1L
-        val s = parts[2].toLongOrNull() ?: return -1L
-        return (h * 3600L + m * 60L + s) * 1000L
     }
 }
 

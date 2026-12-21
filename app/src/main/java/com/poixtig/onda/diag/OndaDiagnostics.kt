@@ -5,18 +5,25 @@ import android.os.Build
 import android.os.SystemClock
 import com.poixtig.onda.BuildConfig
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.ArrayDeque
+import java.util.Locale
+import java.util.concurrent.locks.ReentrantLock
 
 object OndaDiagnostics {
     private const val MAX_LINES = 600
+    private const val MAX_MSG_CHARS = 1000
+    private const val MAX_REPORT_FILES = 10
     private val ring = ArrayDeque<String>(MAX_LINES + 10)
+    private val ringLock = ReentrantLock()
     private val startElapsedMs = runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
     @Volatile var lastCrash: String = ""
     @Volatile private var crashFile: File? = null
-    private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    @Volatile private var handlerInstalled = false
+    private val logTimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.US)
+    private val fullTimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+    private val fileTimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.US)
 
     fun installCrashHandler(context: Context? = null) {
         if (context != null) {
@@ -24,7 +31,7 @@ object OndaDiagnostics {
             crashFile = f
             if (f.exists()) {
                 val raw = runCatching { f.readText(Charsets.UTF_8) }.getOrDefault("")
-                val curVerTag = "VersionCode=${com.poixtig.onda.BuildConfig.VERSION_CODE}"
+                val curVerTag = "VersionCode=${BuildConfig.VERSION_CODE} |"
                 if (raw.startsWith(curVerTag)) {
                     lastCrash = raw
                 } else {
@@ -34,24 +41,38 @@ object OndaDiagnostics {
                 }
             }
         }
-        val prev = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())
-            val trace = "VersionCode=${com.poixtig.onda.BuildConfig.VERSION_CODE} | Time=$ts | Thread=${t.name}\n${e.stackTraceToString().take(3500)}"
-            lastCrash = trace
-            runCatching { crashFile?.writeText(trace, Charsets.UTF_8) }
-            log("Crash", "${e.javaClass.simpleName}: ${e.message}")
-            prev?.uncaughtException(t, e)
+        if (handlerInstalled) return
+        synchronized(this) {
+            if (handlerInstalled) return
+            val prev = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { t, e ->
+                val ts = fullTimeFmt.format(LocalDateTime.now())
+                val trace = "VersionCode=${BuildConfig.VERSION_CODE} | Time=$ts | Thread=${t.name}\n${e.stackTraceToString().take(3500)}"
+                lastCrash = trace
+                runCatching { crashFile?.writeText(trace, Charsets.UTF_8) }
+                logInternal("Crash", "${e.javaClass.simpleName}: ${e.message}", tryOnly = true)
+                prev?.uncaughtException(t, e)
+            }
+            handlerInstalled = true
+        }
+    }
+
+    private fun logInternal(tag: String, msg: String, tryOnly: Boolean) {
+        val th = Thread.currentThread().name.take(16)
+        val safeMsg = if (msg.length > MAX_MSG_CHARS) msg.take(MAX_MSG_CHARS) else msg
+        val line = "${logTimeFmt.format(LocalDateTime.now())} [$tag][$th] $safeMsg"
+        val locked = if (tryOnly) ringLock.tryLock() else { ringLock.lock(); true }
+        if (!locked) return
+        try {
+            if (ring.size >= MAX_LINES) ring.removeFirst()
+            ring.addLast(line)
+        } finally {
+            ringLock.unlock()
         }
     }
 
     fun log(tag: String, msg: String) {
-        val th = Thread.currentThread().name.take(16)
-        synchronized(ring) {
-            val line = "${fmt.format(Date())} [$tag][$th] $msg"
-            if (ring.size >= MAX_LINES) ring.removeFirst()
-            ring.addLast(line)
-        }
+        logInternal(tag, msg, tryOnly = false)
     }
 
     fun logError(tag: String, msg: String, err: Throwable) {
@@ -59,7 +80,14 @@ object OndaDiagnostics {
         log(tag, "ERR $msg | ${err.javaClass.simpleName}: ${err.message}$cause")
     }
 
-    fun recentLines(): List<String> = synchronized(ring) { ring.toList() }
+    fun recentLines(): List<String> {
+        ringLock.lock()
+        return try {
+            ring.toList()
+        } finally {
+            ringLock.unlock()
+        }
+    }
 
     fun computeQoeSummary(lines: List<String>): String {
         var starts = 0; var errors = 0; var masks = 0; var sponsors = 0
@@ -91,7 +119,7 @@ object OndaDiagnostics {
         appendLine("运行时长 : ${upSec / 60}分${upSec % 60}秒")
         val snapshot = recentLines()
         appendLine("QoE 汇总 : ${computeQoeSummary(snapshot)}")
-        appendLine("导出时间 : ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())}")
+        appendLine("导出时间 : ${fullTimeFmt.format(LocalDateTime.now())}")
         appendLine("--------------------------------------------------")
         appendLine("【最近崩溃记录】")
         appendLine(if (lastCrash.isBlank()) "无崩溃记录" else lastCrash)
@@ -103,9 +131,17 @@ object OndaDiagnostics {
     fun exportToLocalFile(context: Context): Result<File> = runCatching {
         val dir = File(context.getExternalFilesDir(null) ?: context.cacheDir, "logs")
         if (!dir.exists()) dir.mkdirs()
-        val name = "onda-report-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
+        val name = "onda-report-${fileTimeFmt.format(LocalDateTime.now())}.txt"
         val out = File(dir, name)
         out.writeText(buildReport(), Charsets.UTF_8)
+        runCatching {
+            val reports = dir.listFiles { f -> f.isFile && f.name.startsWith("onda-report-") && f.name.endsWith(".txt") }
+                ?.sortedByDescending { it.lastModified() }
+                .orEmpty()
+            if (reports.size > MAX_REPORT_FILES) {
+                reports.drop(MAX_REPORT_FILES).forEach { runCatching { it.delete() } }
+            }
+        }
         log("Diag", "Exported report to ${out.absolutePath}")
         out
     }

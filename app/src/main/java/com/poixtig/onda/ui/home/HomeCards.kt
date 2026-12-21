@@ -50,6 +50,9 @@ import com.poixtig.onda.ui.theme.LocalOndaPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private val CardBottomScrim = Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB000000)))
+private val CarouselBackdropScrim = Brush.horizontalGradient(listOf(Color(0xE6121520), Color(0xCC151926), Color(0x99151926)))
+
 /** Clean 5-Tab Top Navigation modeled on newBV */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -58,15 +61,16 @@ internal fun HomeVideoCard(card: BiliVideoCard, modifier: Modifier = Modifier, o
     val ctx = LocalContext.current
     val lpScope = rememberCoroutineScope()
     var focused by remember { mutableStateOf(false) }
-    var okDownTime by remember { mutableLongStateOf(0L) }
-    var okLongFired by remember { mutableStateOf(false) }
-    var longPressJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val okDownTime = remember { longArrayOf(0L) }
+    val okLongFired = remember { booleanArrayOf(false) }
+    val longPressJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     val scale by animateFloatAsState(if (focused) 1.045f else 1f, spring(0.86f, 620f), label = "hv_sc")
     val cardBg = if (focused) p.surfaceElevated else p.surface
     val cardBorder by animateColorAsState(if (focused) p.pink else p.border, tween(110, easing = FastOutSlowInEasing), label = "hv_bd")
     val imgReq = remember(card.coverUrl) {
         ImageRequest.Builder(ctx).data(card.coverUrl).size(384, 216).bitmapConfig(Bitmap.Config.RGB_565).crossfade(false).build()
     }
+    val pubDateStr = remember(card.pubDate) { if (!card.isLive && card.pubDate > 0L) formatPubDate(card.pubDate) else "" }
     Column(
         modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
@@ -75,10 +79,10 @@ internal fun HomeVideoCard(card: BiliVideoCard, modifier: Modifier = Modifier, o
             .onFocusChanged {
                 focused = it.isFocused
                 if (!it.isFocused) {
-                    longPressJob?.cancel()
-                    longPressJob = null
-                    okDownTime = 0L
-                    okLongFired = false
+                    longPressJob[0]?.cancel()
+                    longPressJob[0] = null
+                    okDownTime[0] = 0L
+                    okLongFired[0] = false
                 }
             }
             .focusable()
@@ -87,25 +91,25 @@ internal fun HomeVideoCard(card: BiliVideoCard, modifier: Modifier = Modifier, o
                 if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
                     if (ev.type == KeyEventType.KeyDown) {
                         if (ev.nativeKeyEvent.repeatCount == 0) {
-                            okDownTime = System.currentTimeMillis()
-                            okLongFired = false
-                            longPressJob?.cancel()
-                            longPressJob = lpScope.launch {
+                            okDownTime[0] = System.currentTimeMillis()
+                            okLongFired[0] = false
+                            longPressJob[0]?.cancel()
+                            longPressJob[0] = lpScope.launch {
                                 delay(480L)
-                                if (okDownTime > 0L && !okLongFired) {
-                                    okLongFired = true
+                                if (okDownTime[0] > 0L && !okLongFired[0]) {
+                                    okLongFired[0] = true
                                     onLongClick()
                                 }
                             }
                         }
                         true
                     } else if (ev.type == KeyEventType.KeyUp) {
-                        longPressJob?.cancel()
-                        longPressJob = null
-                        val downAt = okDownTime
-                        val wasLong = okLongFired
-                        okDownTime = 0L
-                        okLongFired = false
+                        longPressJob[0]?.cancel()
+                        longPressJob[0] = null
+                        val downAt = okDownTime[0]
+                        val wasLong = okLongFired[0]
+                        okDownTime[0] = 0L
+                        okLongFired[0] = false
                         if (downAt <= 0L) return@onPreviewKeyEvent true
                         val elapsed = System.currentTimeMillis() - downAt
                         if (!wasLong) {
@@ -120,7 +124,7 @@ internal fun HomeVideoCard(card: BiliVideoCard, modifier: Modifier = Modifier, o
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(p.surfaceElevated)) {
             AsyncImage(model = imgReq, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(36.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB000000)))))
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(36.dp).background(CardBottomScrim))
             if (card.isLive) {
                 Box(Modifier.align(Alignment.TopStart).padding(5.dp).background(p.accent.copy(alpha = 0.93f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp)) {
                     Text("LIVE${if (card.liveAreaName.isNotBlank()) " · ${card.liveAreaName}" else ""}", color = Color(0xFFE4E7ED), fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -150,7 +154,14 @@ internal fun HomeVideoCard(card: BiliVideoCard, modifier: Modifier = Modifier, o
                         Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp)
                             .background(Color(0x55000000))
                     ) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(progRatio).background(p.pink))
+                        Box(
+                            Modifier.fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = progRatio
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                }
+                                .background(p.pink)
+                        )
                     }
                 }
             }
@@ -167,8 +178,8 @@ internal fun HomeVideoCard(card: BiliVideoCard, modifier: Modifier = Modifier, o
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(card.authorName, color = p.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (!card.isLive && card.pubDate > 0L) {
-                Text(formatPubDate(card.pubDate), color = p.textSecondary, fontSize = 12.sp)
+            if (pubDateStr.isNotBlank()) {
+                Text(pubDateStr, color = p.textSecondary, fontSize = 12.sp)
             }
         }
     }
@@ -192,7 +203,7 @@ internal fun HomePgcPosterCard(item: BiliPgcSearchItem, modifier: Modifier = Mod
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                     onClick(); true
                 } else false
             }
@@ -258,7 +269,10 @@ internal fun PgcFeaturedCarouselBanner(
                     when (ev.nativeKeyEvent.keyCode) {
                         KeyEvent.KEYCODE_DPAD_RIGHT -> { slideDir = 1; idx = (idx + 1) % items.size; true }
                         KeyEvent.KEYCODE_DPAD_LEFT -> { slideDir = -1; idx = (idx - 1 + items.size) % items.size; true }
-                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { onOpenPgc(cur.seasonId); true }
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                            if (ev.nativeKeyEvent.repeatCount == 0) onOpenPgc(cur.seasonId)
+                            true
+                        }
                         else -> false
                     }
                 } else false
@@ -287,13 +301,10 @@ internal fun PgcFeaturedCarouselBanner(
             model = bgReq,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.26f }
+            alpha = 0.26f,
+            modifier = Modifier.fillMaxSize()
         )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(listOf(Color(0xE6121520), Color(0xCC151926), Color(0x99151926)))
-            )
-        )
+        Box(Modifier.fillMaxSize().background(CarouselBackdropScrim))
         Row(
             Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -319,7 +330,7 @@ internal fun PgcFeaturedCarouselBanner(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.background(p.pink, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
-                            Text("精选轮播 ${idx + 1}/${items.size}", color = Color(0xFFE4E7ED), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("精选轮播 ${targetIdx + 1}/${items.size}", color = Color(0xFFE4E7ED), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         if (itemCur.badge.isNotBlank()) {
                             Box(Modifier.background(Color(0x38FFFFFF), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
@@ -364,9 +375,9 @@ internal fun PgcFeaturedCarouselBanner(
                         items.indices.forEach { di ->
                             Box(
                                 Modifier
-                                    .width(if (di == idx) 22.dp else 7.dp)
+                                    .width(if (di == targetIdx) 22.dp else 7.dp)
                                     .height(7.dp)
-                                    .background(if (di == idx) p.pink else Color(0x55FFFFFF), RoundedCornerShape(999.dp))
+                                    .background(if (di == targetIdx) p.pink else Color(0x55FFFFFF), RoundedCornerShape(999.dp))
                             )
                         }
                     }

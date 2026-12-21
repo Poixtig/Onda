@@ -13,26 +13,32 @@ suspend fun BiliApiClient.searchVideos(keyword: String, page: Int = 1, order: St
     runCatching {
         val encKw = URLEncoder.encode(keyword, "UTF-8")
         val searchRef = "https://search.bilibili.com/all?keyword=$encKw"
-        val q = BiliWbiSigner.signQuery(mapOf("search_type" to "video", "keyword" to keyword, "order" to order, "page" to page.toString(), "page_size" to "24"))
-        val url = "https://api.bilibili.com/x/web-interface/wbi/search/type?$q"
         val primary = runCatching {
-            httpClient.newCall(
-                baseReq(url)
-                    .header("Referer", searchRef)
-                    .header("Origin", "https://search.bilibili.com")
-                    .get().build()
-            ).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                val root = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
-                val code = root.optInt("code", if (resp.isSuccessful) 0 else -1)
-                if (BiliApiClient.isWbiRiskControl(resp.code, code)) {
-                    refreshWbiOnRiskControl(resp.code, code)
+            suspend fun callSearchType(): Pair<Int, JSONObject> {
+                val q = BiliWbiSigner.signQuery(mapOf("search_type" to "video", "keyword" to keyword, "order" to order, "page" to page.toString(), "page_size" to "24"))
+                val url = "https://api.bilibili.com/x/web-interface/wbi/search/type?$q"
+                return httpClient.newCall(
+                    baseReq(url)
+                        .header("Referer", searchRef)
+                        .header("Origin", "https://search.bilibili.com")
+                        .get().build()
+                ).execute().use { resp ->
+                    val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull() ?: JSONObject()
+                    resp.code to root
                 }
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                if (code != 0) error("code=$code")
-                val arr = root.optJSONObject("data")?.optJSONArray("result") ?: return@use emptyList<BiliVideoCard>()
-                parseSearchVideoArray(arr)
             }
+            var (httpCode, root) = callSearchType()
+            var code = root.optInt("code", if (httpCode in 200..299) 0 else -1)
+            if (BiliApiClient.isWbiRiskControl(httpCode, code) && refreshWbiOnRiskControl(httpCode, code)) {
+                val retry = callSearchType()
+                httpCode = retry.first
+                root = retry.second
+                code = root.optInt("code", if (httpCode in 200..299) 0 else -1)
+            }
+            if (httpCode !in 200..299) error("HTTP $httpCode")
+            if (code != 0) error("code=$code")
+            val arr = root.optJSONObject("data")?.optJSONArray("result") ?: return@runCatching emptyList<BiliVideoCard>()
+            parseSearchVideoArray(arr)
         }.onFailure { OndaDiagnostics.log("Search", "wbi_type err=${it.message?.take(40)}") }.getOrNull()
         if (!primary.isNullOrEmpty()) {
             OndaDiagnostics.log("Search", "Video kw=${keyword.take(10)} p=$page count=${primary.size} via=wbi_type")
@@ -42,7 +48,7 @@ suspend fun BiliApiClient.searchVideos(keyword: String, page: Int = 1, order: St
         val appRes = runCatching {
             val appOrder = when (order) { "pubdate" -> "pubdate"; "click" -> "view"; "dm" -> "danmaku"; else -> "default" }
             val appUrl = "https://app.bilibili.com/x/v2/search?keyword=$encKw&order=$appOrder&pn=$page&ps=24&build=7800300&mobi_app=android&platform=android&highlight=0"
-            val appReq = okhttp3.Request.Builder()
+            val appReq = Request.Builder()
                 .url(appUrl)
                 .header("User-Agent", "Mozilla/5.0 BiliDroid/7.80.0 (bbcallen@gmail.com) os/android model/TV mobi_app/android build/7800300 channel/bili innerVer/7800310 osVer/11 network/2")
                 .get().build()
@@ -66,8 +72,8 @@ suspend fun BiliApiClient.searchVideos(keyword: String, page: Int = 1, order: St
                         authorName = o.optString("author").cleanHtml(),
                         authorMid = o.optLong("mid", 0L),
                         durationSec = parseDurationStr(o.optString("duration")),
-                        viewCount = o.optLong("play", 0L),
-                        danmakuCount = o.optLong("danmaku", 0L),
+                        viewCount = BiliApiClient.parseCountText(o.opt("play")),
+                        danmakuCount = BiliApiClient.parseCountText(o.opt("danmaku")),
                         pubDate = o.optLong("ptime", 0L)
                     ))
                 }
@@ -116,8 +122,8 @@ private fun BiliApiClient.parseSearchVideoArray(arr: org.json.JSONArray): List<B
             authorName = o.optString("author").cleanHtml(),
             authorMid = o.optLong("mid", 0L),
             durationSec = parseDurationStr(o.optString("duration")),
-            viewCount = o.optLong("play", 0L),
-            danmakuCount = o.optLong("video_review", 0L),
+            viewCount = BiliApiClient.parseCountText(o.opt("play")),
+            danmakuCount = BiliApiClient.parseCountText(o.opt("video_review")),
             pubDate = o.optLong("pubdate", 0L)
         ))
     }
@@ -176,31 +182,31 @@ suspend fun BiliApiClient.searchUsers(keyword: String, page: Int = 1): Result<Li
             }
         }
         var (httpCode, root) = callUsers()
-        val apiCode = root.optInt("code", 0)
+        var apiCode = root.optInt("code", 0)
         if (BiliApiClient.isWbiRiskControl(httpCode, apiCode) && refreshWbiOnRiskControl(httpCode, apiCode)) {
             val retry = callUsers()
             httpCode = retry.first
             root = retry.second
+            apiCode = root.optInt("code", 0)
         }
         if (httpCode !in 200..299) error("HTTP $httpCode")
-        run {
-            val arr = root.optJSONObject("data")?.optJSONArray("result") ?: return@run emptyList()
-            val out = ArrayList<BiliUserSearchItem>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val mid = o.optLong("mid", 0L)
-                if (mid <= 0L) continue
-                out.add(BiliUserSearchItem(
-                    mid = mid,
-                    uname = o.optString("uname").cleanHtml(),
-                    faceUrl = o.optString("upic").fixHttps(),
-                    fans = o.optLong("fans", 0L),
-                    videos = o.optInt("videos", 0),
-                    usign = o.optString("usign").cleanHtml()
-                ))
-            }
-            out
+        if (apiCode != 0) error(root.optString("message").ifBlank { "用户搜索失败 ($apiCode)" })
+        val arr = root.optJSONObject("data")?.optJSONArray("result") ?: return@runCatching emptyList()
+        val out = ArrayList<BiliUserSearchItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val mid = o.optLong("mid", 0L)
+            if (mid <= 0L) continue
+            out.add(BiliUserSearchItem(
+                mid = mid,
+                uname = o.optString("uname").cleanHtml(),
+                faceUrl = o.optString("upic").fixHttps(),
+                fans = o.optLong("fans", 0L),
+                videos = o.optInt("videos", 0),
+                usign = o.optString("usign").cleanHtml()
+            ))
         }
+        out
     }
 }
 
@@ -218,36 +224,38 @@ suspend fun BiliApiClient.searchLiveRooms(keyword: String, page: Int = 1): Resul
             }
         }
         var (httpCode, root) = callLive()
-        val apiCode = root.optInt("code", 0)
+        var apiCode = root.optInt("code", 0)
         if (BiliApiClient.isWbiRiskControl(httpCode, apiCode) && refreshWbiOnRiskControl(httpCode, apiCode)) {
             val retry = callLive()
             httpCode = retry.first
             root = retry.second
+            apiCode = root.optInt("code", 0)
         }
         if (httpCode !in 200..299) error("HTTP $httpCode")
-        run {
-            val arr = root.optJSONObject("data")?.optJSONArray("result") ?: return@run emptyList()
-            val out = ArrayList<BiliVideoCard>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val rid = o.optLong("roomid", 0L)
-                if (rid <= 0L) continue
-                out.add(BiliVideoCard(
-                    bvid = "live_$rid",
-                    title = o.optString("title").cleanHtml(),
-                    coverUrl = o.optString("user_cover").ifBlank { o.optString("cover") }.fixHttps(),
-                    authorName = o.optString("uname").cleanHtml(),
-                    authorMid = o.optLong("uid", 0L),
-                    viewCount = o.optLong("online", 0L),
-                    isLive = true,
-                    liveRoomId = rid,
-                    liveAreaName = o.optString("cate_name").cleanHtml(),
-                    watchedCount = o.optJSONObject("watched_show")?.optLong("num", 0L) ?: o.optLong("watched_num", 0L),
-                    likeCount = o.optJSONObject("praise_info")?.optLong("num", 0L) ?: o.optLong("like_count", 0L)
-                ))
-            }
-            out
+        if (apiCode != 0) error(root.optString("message").ifBlank { "直播搜索失败 ($apiCode)" })
+        val arr = root.optJSONObject("data")?.optJSONArray("result") ?: return@runCatching emptyList()
+        val out = ArrayList<BiliVideoCard>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val rid = o.optLong("roomid", 0L)
+            if (rid <= 0L) continue
+            val watchedNum = (o.optJSONObject("watched_show")?.optLong("num", 0L) ?: 0L).let { if (it > 0L) it else o.optLong("watched_num", 0L) }
+            val likeNum = (o.optJSONObject("praise_info")?.optLong("num", 0L) ?: 0L).let { if (it > 0L) it else o.optLong("like_count", 0L) }
+            out.add(BiliVideoCard(
+                bvid = "live_$rid",
+                title = o.optString("title").cleanHtml(),
+                coverUrl = o.optString("user_cover").ifBlank { o.optString("cover") }.fixHttps(),
+                authorName = o.optString("uname").cleanHtml(),
+                authorMid = o.optLong("uid", 0L),
+                viewCount = o.optLong("online", 0L),
+                isLive = true,
+                liveRoomId = rid,
+                liveAreaName = o.optString("cate_name").cleanHtml(),
+                watchedCount = watchedNum,
+                likeCount = likeNum
+            ))
         }
+        out
     }
 }
 
@@ -259,7 +267,10 @@ suspend fun BiliApiClient.searchPgc(keyword: String, searchType: String): Result
         val url = "https://api.bilibili.com/x/web-interface/wbi/search/type?$q"
         httpClient.newCall(baseReq(url).get().build()).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optJSONArray("result") ?: return@use emptyList()
+            val root = JSONObject(resp.body?.string().orEmpty())
+            val code = root.optInt("code", 0)
+            if (code != 0) error(root.optString("message").ifBlank { "影视搜索失败 ($code)" })
+            val arr = root.optJSONObject("data")?.optJSONArray("result") ?: return@use emptyList()
             val out = ArrayList<BiliPgcSearchItem>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -274,7 +285,7 @@ suspend fun BiliApiClient.searchPgc(keyword: String, searchType: String): Result
                     title = o.optString("title").cleanHtml(),
                     coverUrl = o.optString("cover").fixHttps(),
                     badge = badgeTxt,
-                    score = if (scoreNum > 0.1) "%.1f分".format(scoreNum) else "",
+                    score = if (scoreNum > 0.1) "%.1f分".format(java.util.Locale.US, scoreNum) else "",
                     desc = o.optString("desc").cleanHtml(),
                     seasonTypeName = o.optString("season_type_name")
                 ))

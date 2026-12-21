@@ -1,23 +1,34 @@
 package com.poixtig.onda.data.api
 
+import com.poixtig.onda.data.prefs.OndaPreferences
 import com.poixtig.onda.diag.OndaDiagnostics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-
-import com.poixtig.onda.data.prefs.OndaPreferences
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
+import java.net.URI
+import java.util.Locale
+import kotlin.math.roundToLong
 
 class BiliApiClient(
     val httpClient: OkHttpClient,
     internal val prefs: OndaPreferences
 ) {
+    private val bootstrapMutex = Mutex()
+    private val wbiRefreshMutex = Mutex()
+
     companion object {
         fun isWbiRiskControl(httpCode: Int = 0, apiCode: Int = 0): Boolean =
             httpCode == 412 || apiCode == -352 || apiCode == -403 || apiCode == -412
         const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
         const val REFERER = "https://www.bilibili.com/"
+        private val HTML_TAG_REGEX = Regex("<[^>]+>")
+        private val NUM_ENTITY_REGEX = Regex("&#(x?[0-9a-fA-F]+);")
 
         internal fun parseCountText(raw: Any?): Long {
             if (raw == null || raw === JSONObject.NULL) return 0L
@@ -26,13 +37,36 @@ class BiliApiClient(
             if (s.isEmpty() || s == "-" || s == "--" || s.equals("null", ignoreCase = true)) return 0L
             return when {
                 s.endsWith("亿") || s.endsWith("億") ->
-                    (s.dropLast(1).trim().toDoubleOrNull()?.times(100_000_000.0)?.toLong() ?: 0L).coerceAtLeast(0L)
+                    (s.dropLast(1).trim().toDoubleOrNull()?.times(100_000_000.0)?.roundToLong() ?: 0L).coerceAtLeast(0L)
                 s.endsWith("万") || s.endsWith("萬") ->
-                    (s.dropLast(1).trim().toDoubleOrNull()?.times(10_000.0)?.toLong() ?: 0L).coerceAtLeast(0L)
+                    (s.dropLast(1).trim().toDoubleOrNull()?.times(10_000.0)?.roundToLong() ?: 0L).coerceAtLeast(0L)
                 s.endsWith("千") ->
-                    (s.dropLast(1).trim().toDoubleOrNull()?.times(1_000.0)?.toLong() ?: 0L).coerceAtLeast(0L)
-                else -> (s.toLongOrNull() ?: s.toDoubleOrNull()?.toLong() ?: 0L).coerceAtLeast(0L)
+                    (s.dropLast(1).trim().toDoubleOrNull()?.times(1_000.0)?.roundToLong() ?: 0L).coerceAtLeast(0L)
+                else -> (s.toLongOrNull() ?: s.toDoubleOrNull()?.roundToLong() ?: 0L).coerceAtLeast(0L)
             }
+        }
+
+        internal fun cleanHtmlText(input: String): String {
+            if (input.isEmpty()) return ""
+            var s = HTML_TAG_REGEX.replace(input, "")
+            if (s.contains('&')) {
+                s = NUM_ENTITY_REGEX.replace(s) { m ->
+                    val token = m.groupValues[1]
+                    val code = if (token.startsWith("x", ignoreCase = true)) {
+                        token.substring(1).toIntOrNull(16)
+                    } else {
+                        token.toIntOrNull(10)
+                    }
+                    if (code != null && code in 1..0x10FFFF) String(Character.toChars(code)) else m.value
+                }
+                s = s.replace("&quot;", "\"")
+                    .replace("&apos;", "'")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&nbsp;", " ")
+                    .replace("&amp;", "&")
+            }
+            return s.trim()
         }
     }
 
@@ -48,24 +82,36 @@ class BiliApiClient(
         return b
     }
 
-    suspend fun ensureBootstrap() = withContext(Dispatchers.IO) {
-        val st = prefs.settings.value
-        if (st.buvid3.isBlank() || st.buvid4.isBlank()) {
-            runCatching {
-                val req = baseReq("https://api.bilibili.com/x/frontend/finger/spi").get().build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
-                    val b3 = data?.optString("b_3").orEmpty()
-                    val b4 = data?.optString("b_4").orEmpty()
-                    if (b3.isNotBlank()) {
-                        prefs.update { it.copy(buvid3 = b3, buvid4 = b4) }
-                        OndaDiagnostics.log("BiliApi", "SPI buvid initialized")
-                    }
-                }
+    suspend fun ensureBootstrap(forceNavRefresh: Boolean = false) = withContext(Dispatchers.IO) {
+        bootstrapMutex.withLock {
+            val st = prefs.settings.value
+            val needSpi = st.buvid3.isBlank() || st.buvid4.isBlank()
+            val needNav = forceNavRefresh || !BiliWbiSigner.hasValidKey()
+            if (!needSpi && !needNav) return@withLock
+            coroutineScope {
+                val spiJob = if (needSpi) async(Dispatchers.IO) { fetchSpiBuvid() } else null
+                val navJob = if (needNav) async(Dispatchers.IO) { fetchNavWbiKeys() } else null
+                spiJob?.await()
+                navJob?.await()
             }
         }
-        if (!BiliWbiSigner.hasValidKey()) {
-            fetchNavWbiKeys()
+    }
+
+    private fun fetchSpiBuvid() {
+        runCatching {
+            val req = baseReq("https://api.bilibili.com/x/frontend/finger/spi").get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return
+                val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data") ?: return
+                val b3 = data.optString("b_3")
+                val b4 = data.optString("b_4")
+                if (b3.isNotBlank()) {
+                    prefs.update { it.copy(buvid3 = b3, buvid4 = b4.ifBlank { it.buvid4 }) }
+                    OndaDiagnostics.log("BiliApi", "SPI buvid initialized")
+                }
+            }
+        }.onFailure {
+            OndaDiagnostics.log("BiliApi", "SPI init failed: ${it.message?.take(60)}")
         }
     }
 
@@ -74,27 +120,31 @@ class BiliApiClient(
     private fun fetchNavWbiKeys(): Boolean = runCatching {
         val req = baseReq("https://api.bilibili.com/x/web-interface/nav").get().build()
         httpClient.newCall(req).execute().use { resp ->
-            val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
-            val wbi = data?.optJSONObject("wbi_img")
+            if (!resp.isSuccessful) return@use false
+            val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data") ?: return@use false
+            val wbi = data.optJSONObject("wbi_img")
             if (wbi != null) {
                 BiliWbiSigner.updateKeys(wbi.optString("img_url"), wbi.optString("sub_url"))
                 OndaDiagnostics.log("BiliApi", "WBI keys refreshed")
             }
-            val uname = data?.optString("uname").orEmpty()
+            val uname = data.optString("uname")
             if (uname.isNotBlank()) prefs.update { it.copy(nickname = uname) }
             BiliWbiSigner.hasValidKey()
         }
+    }.onFailure {
+        OndaDiagnostics.log("BiliApi", "nav WBI refresh failed: ${it.message?.take(60)}")
     }.getOrDefault(false)
 
     suspend fun refreshWbiOnRiskControl(httpCode: Int = 0, apiCode: Int = 0): Boolean = withContext(Dispatchers.IO) {
         if (!isWbiRiskControl(httpCode, apiCode)) return@withContext false
-        val now = System.currentTimeMillis()
-        if (now - lastWbiRiskRefreshMs < 15_000L && BiliWbiSigner.hasValidKey()) return@withContext true
-        lastWbiRiskRefreshMs = now
-        BiliWbiSigner.invalidate()
-        val ok = fetchNavWbiKeys()
-        OndaDiagnostics.log("BiliApi", "WBI risk-control recovery http=$httpCode api=$apiCode ok=$ok")
-        ok
+        wbiRefreshMutex.withLock {
+            val now = System.currentTimeMillis()
+            if (now - lastWbiRiskRefreshMs < 15_000L && BiliWbiSigner.hasValidKey()) return@withLock true
+            lastWbiRiskRefreshMs = now
+            val ok = fetchNavWbiKeys()
+            OndaDiagnostics.log("BiliApi", "WBI risk-control recovery http=$httpCode api=$apiCode ok=$ok")
+            ok
+        }
     }
 
     internal fun avToBv(aid: Long): String {
@@ -134,6 +184,7 @@ class BiliApiClient(
             val stat = o.optJSONObject("stat")
             val viewCnt = parseCountText(stat?.opt("view")).let { if (it > 0L) it else parseCountText(o.opt("play")) }
             val dmCnt = parseCountText(stat?.opt("danmaku")).let { if (it > 0L) it else parseCountText(o.opt("video_review")) }
+            val authorMid = (owner?.optLong("mid", 0L) ?: 0L).let { if (it > 0L) it else o.optLong("mid", 0L) }
             out.add(BiliVideoCard(
                 bvid = bvid,
                 aid = o.optLong("aid", 0L),
@@ -141,7 +192,7 @@ class BiliApiClient(
                 title = o.optString("title").cleanHtml(),
                 coverUrl = o.optString("pic").fixHttps(),
                 authorName = owner?.optString("name").orEmpty().ifBlank { o.optString("author") },
-                authorMid = owner?.optLong("mid", 0L) ?: o.optLong("mid", 0L),
+                authorMid = authorMid,
                 durationSec = o.optLong("duration", 0L).let { if (it > 0L) it else parseDurationStr(o.optString("duration")) },
                 viewCount = viewCnt,
                 danmakuCount = dmCnt,
@@ -160,7 +211,6 @@ class BiliApiClient(
         }
         return out
     }
-
 
     internal fun appendLockedQualities(data: JSONObject, out: MutableList<BiliStreamOption>) {
         val existingQns = out.map { it.qn }.toHashSet()
@@ -215,18 +265,10 @@ class BiliApiClient(
         else -> "${qn}P"
     }
 
-    internal fun parseDurationText(txt: String): Long {
-        val parts = txt.split(":").mapNotNull { it.toLongOrNull() }
-        return when (parts.size) {
-            2 -> parts[0] * 60 + parts[1]
-            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
-            else -> 0L
-        }
-    }
+    internal fun parseDurationText(txt: String): Long = parseDurationStr(txt)
 
-    internal fun String.cleanHtml(): String = this.replace(Regex("<[^>]+>"), "").replace("&amp;", "&").replace("&quot;", "\u0022").replace("&lt;", "<").replace("&gt;", ">").trim()
+    internal fun String.cleanHtml(): String = cleanHtmlText(this)
 
-    /** 个人追番 (type=1) / 追剧 (type=2) 列表 */
     internal fun String.fixHttps(): String = when {
         startsWith("//") -> "https:$this"
         startsWith("http://") -> replaceFirst("http://", "https://")
@@ -237,9 +279,9 @@ class BiliApiClient(
         val all = (listOf(primary) + backups).filter { it.startsWith("http") }.distinct()
         if (all.size <= 1) return all
         fun score(u: String): Int {
-            val h = u.lowercase()
+            val h = runCatching { URI(u).host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
             return when {
-                h.contains("mcdn.bilivideo") || h.contains("szbdyd.com") || h.contains("pcdn") -> 3
+                h.contains("mcdn.bilivideo") || h.contains("szbdyd.com") || h.contains("pcdn") || h.contains("mountaintoys.cn") -> 3
                 h.contains("upos-sz-mirror") || h.contains("upos-hz-mirror") -> 0
                 h.contains("bilivideo.com") -> 1
                 else -> 2
@@ -247,5 +289,4 @@ class BiliApiClient(
         }
         return all.sortedBy { score(it) }
     }
-
 }

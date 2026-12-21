@@ -34,6 +34,7 @@ data class BiliPageEpisode(
     val durationSec: Long
 )
 
+@Immutable
 data class BiliVideoDetail(
     val bvid: String,
     val aid: Long,
@@ -60,6 +61,7 @@ data class BiliVideoDetail(
     val isInteractive: Boolean = false
 )
 
+@Immutable
 data class BiliStreamOption(
     val qn: Int,
     val label: String,
@@ -86,6 +88,7 @@ data class BiliStreamOption(
     val displayLabel: String get() = if (isDurlFallback) label else "$label · $codecTag"
 }
 
+@Immutable
 data class BiliPlayBundle(
     val streams: List<BiliStreamOption>,
     val resumeMs: Long = 0L,
@@ -95,11 +98,14 @@ data class BiliPlayBundle(
     val edEndMs: Long = 0L
 )
 
+@Immutable
 data class BiliQrSession(val qrcodeKey: String, val qrUrl: String)
 
 enum class QrPollStatus { WAITING, SCANNED, SUCCESS, EXPIRED, ERROR }
+@Immutable
 data class BiliQrPollResult(val status: QrPollStatus, val message: String = "")
 
+@Immutable
 data class BiliUpProfile(
     val mid: Long,
     val name: String,
@@ -112,13 +118,16 @@ data class BiliUpProfile(
     val officialTitle: String = ""
 )
 
+@Immutable
 data class BiliPgcFilterOption(val name: String, val keyword: String)
+@Immutable
 data class BiliVideoRelation(
     val liked: Boolean = false,
     val coinCount: Int = 0,
     val favoured: Boolean = false
 )
 
+@Immutable
 data class BiliFavFolderWithState(
     val id: Long,
     val title: String,
@@ -126,6 +135,7 @@ data class BiliFavFolderWithState(
     val isFavoured: Boolean
 )
 
+@Immutable
 data class BiliFavFolder(
     val id: Long,
     val title: String,
@@ -152,6 +162,7 @@ data class BiliCommentItem(
     val emotes: Map<String, BiliCommentEmote> = emptyMap()
 )
 
+@Immutable
 data class BiliPgcFilterGroup(val field: String, val name: String, val options: List<BiliPgcFilterOption>)
 
 @Immutable
@@ -165,6 +176,7 @@ data class BiliPgcSearchItem(
     val seasonTypeName: String
 )
 
+@Immutable
 data class BiliPgcEpisode(
     val epId: Long,
     val aid: Long,
@@ -173,21 +185,25 @@ data class BiliPgcEpisode(
     val title: String,
     val longTitle: String,
     val badge: String,
-    val coverUrl: String, val durationSec: Long = 0L
+    val coverUrl: String,
+    val durationSec: Long = 0L
 )
 
+@Immutable
 data class BiliPgcSection(
     val id: Long,
     val title: String,
     val episodes: List<BiliPgcEpisode>
 )
 
+@Immutable
 data class BiliPgcRelatedSeason(
     val seasonId: Long,
     val title: String,
     val badge: String = ""
 )
 
+@Immutable
 data class BiliPgcSeasonDetail(
     val seasonId: Long,
     val title: String,
@@ -204,6 +220,7 @@ data class BiliPgcSeasonDetail(
     val cloudLastTimeSec: Long = 0L
 )
 
+@Immutable
 data class BiliUserSearchItem(
     val mid: Long,
     val uname: String,

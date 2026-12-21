@@ -79,7 +79,7 @@ fun OndaPgcDetailScreen(
     BackHandler(enabled = true) { onBack() }
 
     LaunchedEffect(activeSeasonId) {
-        loading = true; err = null; activeSectionIdx = 0
+        loading = true; err = null; detail = null; activeSectionIdx = 0
         app.apiClient.fetchPgcSeason(activeSeasonId)
             .onSuccess { d ->
                 detail = d
@@ -96,8 +96,9 @@ fun OndaPgcDetailScreen(
                     else -> null
                 }
                 lastWatch = lw
+                val cs = if (mainEps.size <= 60) 10 else 20
                 if (lw != null && lw.epIdx in mainEps.indices) {
-                    activeChunk = lw.epIdx / 20
+                    activeChunk = lw.epIdx / cs
                 } else {
                     activeChunk = 0
                 }
@@ -121,7 +122,8 @@ fun OndaPgcDetailScreen(
                 model = bgReq,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.16f }
+                alpha = 0.16f,
+                modifier = Modifier.fillMaxSize()
             )
             Box(
                 Modifier.fillMaxSize().background(
@@ -160,13 +162,14 @@ fun OndaPgcDetailScreen(
                         title = "${d.title} ${ep.title} ${ep.longTitle}".trim(),
                         coverUrl = ep.coverUrl.ifBlank { d.coverUrl },
                         authorName = d.title,
+                        durationSec = ep.durationSec,
                         epId = ep.epId,
                         seasonId = activeSeasonId,
                         isPgc = true
                     )
                 }
 
-                val mainPlayCards = remember(d, mainEpisodes) { toPlayCards(mainEpisodes) }
+                val mainPlayCards = remember(d, activeSeasonId, mainEpisodes) { toPlayCards(mainEpisodes) }
                 val chunkSize = if (mainEpisodes.size <= 60) 10 else 20
                 val chunkCount = ((mainEpisodes.size + chunkSize - 1) / chunkSize).coerceAtLeast(1)
                 val safeChunk = activeChunk.coerceIn(0, chunkCount - 1)
@@ -176,7 +179,7 @@ fun OndaPgcDetailScreen(
                 val resumeEpIdx = (lastWatch?.epIdx ?: 0).coerceIn(0, (mainEpisodes.size - 1).coerceAtLeast(0))
                 val initialEpIdx = (exitedEpIdx ?: resumeEpIdx).coerceIn(0, (mainEpisodes.size - 1).coerceAtLeast(0))
                 val resumeEpTitle = mainEpisodes.getOrNull(resumeEpIdx)?.title.orEmpty()
-                val resumeEpDisplay = if (resumeEpTitle.all { it.isDigit() || it == '.' }) "第 $resumeEpTitle 集" else resumeEpTitle
+                val resumeEpDisplay = if (resumeEpTitle.isNotBlank() && resumeEpTitle.all { it.isDigit() || it == '.' }) "第 $resumeEpTitle 集" else resumeEpTitle.ifBlank { "第 ${resumeEpIdx + 1} 集" }
                 val resumeLabel = if (lastWatch != null && mainEpisodes.isNotEmpty()) {
                     "继续观看 · $resumeEpDisplay"
                 } else {
@@ -185,12 +188,14 @@ fun OndaPgcDetailScreen(
 
                 // Unified vertically scrollable 4-col grid:
                 // Opens cleanly to Hero + 正片选集 (full spacious area); scroll down naturally for 特别/花絮/预告/专题!
-                val mainEpRowState = androidx.compose.foundation.lazy.rememberLazyListState(
-                    initialFirstVisibleItemIndex = initialEpIdx
-                )
-                val rangeBarRowState = androidx.compose.foundation.lazy.rememberLazyListState(
-                    initialFirstVisibleItemIndex = (initialEpIdx / chunkSize).coerceIn(0, (chunkCount - 1).coerceAtLeast(0))
-                )
+                val mainEpRowState = remember(activeSeasonId) {
+                    androidx.compose.foundation.lazy.LazyListState(firstVisibleItemIndex = initialEpIdx)
+                }
+                val rangeBarRowState = remember(activeSeasonId) {
+                    androidx.compose.foundation.lazy.LazyListState(
+                        firstVisibleItemIndex = (initialEpIdx / chunkSize).coerceIn(0, (chunkCount - 1).coerceAtLeast(0))
+                    )
+                }
                 val epFocusMap = epFocusByIdxMap
                 var pendingJumpEpIdx by remember(activeSeasonId) { mutableStateOf<Int?>(null) }
 
@@ -222,7 +227,8 @@ fun OndaPgcDetailScreen(
                     kotlinx.coroutines.delay(90L)
                     runCatching { mainEpRowState.scrollToItem(safeTarget, scrollOffset = 0) }
                     kotlinx.coroutines.delay(40L)
-                    val ok = runCatching { epFocusMap[safeTarget]?.requestFocus(); true }.getOrDefault(false)
+                    val req = epFocusMap[safeTarget]
+                    val ok = req != null && runCatching { req.requestFocus(); true }.getOrDefault(false)
                     if (!ok) {
                         kotlinx.coroutines.delay(100L)
                         runCatching { epFocusMap[safeTarget]?.requestFocus() }
@@ -278,7 +284,7 @@ fun OndaPgcDetailScreen(
                                     }
                                     val nextTr = d.nextTrailer
                                     if (d.isOngoing && nextTr != null) {
-                                        val trTag = if (nextTr.title.all { it.isDigit() || it == '.' }) "第 ${nextTr.title} 集" else nextTr.title.take(10)
+                                        val trTag = if (nextTr.title.isNotBlank() && nextTr.title.all { it.isDigit() || it == '.' }) "第 ${nextTr.title} 集" else nextTr.title.take(10).ifBlank { "预告" }
                                         OndaFocusPill("下集预告 · $trTag") {
                                             onPlayQueue(toPlayCards(listOf(nextTr)), 0)
                                         }
@@ -295,7 +301,7 @@ fun OndaPgcDetailScreen(
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("系列版本", color = Color(0x99FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(d.seasons.size) { idx ->
+                                    items(d.seasons.size, key = { idx -> "season_${d.seasons[idx].seasonId}" }) { idx ->
                                         val sItem = d.seasons[idx]
                                         OndaFocusPill(sItem.title, active = (sItem.seasonId == activeSeasonId)) {
                                             if (sItem.seasonId != activeSeasonId) activeSeasonId = sItem.seasonId
@@ -315,7 +321,7 @@ fun OndaPgcDetailScreen(
                             }
                             if (chunkCount > 1) {
                                 LazyRow(state = rangeBarRowState, modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(chunkCount) { cIdx ->
+                                    items(chunkCount, key = { cIdx -> "chunk_${activeSeasonId}_$cIdx" }) { cIdx ->
                                         val startIdxChunk = cIdx * chunkSize
                                         val endIdxChunk = ((cIdx + 1) * chunkSize - 1).coerceAtMost(mainEpisodes.size - 1)
                                         val rangeLabel = if (startIdxChunk >= endIdxChunk) {
@@ -343,7 +349,7 @@ fun OndaPgcDetailScreen(
                             items(mainEpisodes.size, key = { i -> "main_${mainEpisodes[i].epId}_$i" }) { globalIdx ->
                                 val ep = mainEpisodes[globalIdx]
                                 val lwCur = lastWatch
-                                val isCurrent = (lwCur != null && (lwCur.epId == ep.epId || lwCur.epIdx == globalIdx))
+                                val isCurrent = (lwCur != null && if (lwCur.epId > 0L) lwCur.epId == ep.epId else lwCur.epIdx == globalIdx)
                                 val watchedRatio = when {
                                     isCurrent && lwCur != null -> lwCur.progressRatio.coerceIn(0.05f, 1f)
                                     lwCur != null && globalIdx < lwCur.epIdx -> 1f
@@ -383,10 +389,10 @@ fun OndaPgcDetailScreen(
                         item(key = "sec_rail_${sec.id}_${sec.title}") {
                             Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Box(Modifier.width(4.dp).height(16.dp).background(Color(0xFF00AEEC), RoundedCornerShape(2.dp)))
+                                    Box(Modifier.width(4.dp).height(16.dp).background(p.blue, RoundedCornerShape(2.dp)))
                                     Text("${sec.title} (${sec.episodes.size})", color = Color(0xFFE4E7ED), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                 }
-                                val secPlayCards = remember(sec.id, sec.episodes.size) { toPlayCards(sec.episodes) }
+                                val secPlayCards = remember(d, activeSeasonId, sec.id, sec.episodes) { toPlayCards(sec.episodes) }
                                 LazyRow(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -445,7 +451,7 @@ private fun PgcEpisodeCard(
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused?.invoke() }
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                     onClick(); true
                 } else false
             }
@@ -493,7 +499,14 @@ private fun PgcEpisodeCard(
             // Bottom watched progress bar
             if (watchedRatio > 0f) {
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x55000000))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(watchedRatio).background(p.pink))
+                    Box(
+                        Modifier.fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = watchedRatio.coerceIn(0f, 1f)
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                            }
+                            .background(p.pink)
+                    )
                 }
             }
         }
@@ -534,8 +547,8 @@ private fun MiniEqualizerBars() {
     val b2 by inf.animateFloat(1f, 0.25f, infiniteRepeatable(tween(360), RepeatMode.Reverse), label = "b2")
     val b3 by inf.animateFloat(0.45f, 0.95f, infiniteRepeatable(tween(480), RepeatMode.Reverse), label = "b3")
     Row(Modifier.height(9.dp), horizontalArrangement = Arrangement.spacedBy(1.5.dp), verticalAlignment = Alignment.Bottom) {
-        Box(Modifier.width(2.dp).fillMaxHeight(b1).background(Color(0xFFE4E7ED), RoundedCornerShape(1.dp)))
-        Box(Modifier.width(2.dp).fillMaxHeight(b2).background(Color(0xFFE4E7ED), RoundedCornerShape(1.dp)))
-        Box(Modifier.width(2.dp).fillMaxHeight(b3).background(Color(0xFFE4E7ED), RoundedCornerShape(1.dp)))
+        Box(Modifier.width(2.dp).fillMaxHeight().graphicsLayer { scaleY = b1; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f) }.background(Color(0xFFE4E7ED), RoundedCornerShape(1.dp)))
+        Box(Modifier.width(2.dp).fillMaxHeight().graphicsLayer { scaleY = b2; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f) }.background(Color(0xFFE4E7ED), RoundedCornerShape(1.dp)))
+        Box(Modifier.width(2.dp).fillMaxHeight().graphicsLayer { scaleY = b3; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f) }.background(Color(0xFFE4E7ED), RoundedCornerShape(1.dp)))
     }
 }

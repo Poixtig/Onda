@@ -96,18 +96,28 @@ fun OndaUpSpaceScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val backFocus = remember { FocusRequester() }
-    val sortRequesters = remember { UpSortOrder.values().map { FocusRequester() } }
+    val sortRequesters = remember { UpSortOrder.entries.map { FocusRequester() } }
     var inVideoGrid by remember { mutableStateOf(false) }
     val cardRequesters = remember { mutableMapOf<Int, FocusRequester>() }
-    var jumpSortJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val jumpSortJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val loadMoreJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    var retryNonce by remember { mutableIntStateOf(0) }
+    var loadMoreErr by remember { mutableStateOf<String?>(null) }
     val sortLandingPulse = remember { Animatable(0f) }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            jumpSortJob[0]?.cancel()
+            loadMoreJob[0]?.cancel()
+        }
+    }
+
     fun jumpToSortBar() {
-        jumpSortJob?.cancel()
-        jumpSortJob = scope.launch {
+        jumpSortJob[0]?.cancel()
+        jumpSortJob[0] = scope.launch {
             runCatching { upState.gridState.smoothScrollToTop() }
             inVideoGrid = false
-            val activeIdx = UpSortOrder.values().indexOf(upState.sortOrder).coerceAtLeast(0)
+            val activeIdx = UpSortOrder.entries.indexOf(upState.sortOrder).coerceAtLeast(0)
             runCatching { sortRequesters[activeIdx].requestFocus() }
             launch {
                 sortLandingPulse.snapTo(0f)
@@ -128,12 +138,16 @@ fun OndaUpSpaceScreen(
 
     val sortKey = "${upState.mid}|${upState.sortOrder.apiKey}"
 
-    LaunchedEffect(sortKey) {
+    LaunchedEffect(sortKey, retryNonce) {
+        loadMoreJob[0]?.cancel()
+        loadMoreJob[0] = null
+        upState.loadingMore = false
+        loadMoreErr = null
         if (upState.profile == null) {
             launch { upState.profile = app.apiClient.fetchUpProfile(upState.mid).getOrNull() }
         }
         // Preserve already-loaded list & restore focus to focusBvid (when entering from video) or last-watched video!
-        if (upState.loadedSortKey == sortKey && upState.videos.isNotEmpty()) {
+        if (retryNonce == 0 && upState.loadedSortKey == sortKey && upState.videos.isNotEmpty()) {
             upState.loading = false
             if (focusBvid.isNotBlank() && upState.appliedInitialFocusBvid != focusBvid) {
                 val bvidMatch = upState.videos.indexOfFirst { it.bvid == focusBvid }
@@ -157,14 +171,15 @@ fun OndaUpSpaceScreen(
             return@LaunchedEffect
         }
         upState.loading = true; upState.err = null; upState.page = 1; upState.hasMore = true; upState.videos = emptyList()
-        app.apiClient.fetchUpVideos(upState.mid, 1, upState.sortOrder.apiKey, upState.totalCount)
+        val reqOrder = upState.sortOrder.apiKey
+        app.apiClient.fetchUpVideos(upState.mid, 1, reqOrder, upState.totalCount)
             .onSuccess { (list, total) ->
                 var combined = list
                 var curPage = 1
                 var finalTotal = total
                 // If "oldest" hits a small trailing page (e.g. 144 % 20 = 4), immediately pull page 2 so the grid starts full!
                 if (upState.sortOrder == UpSortOrder.OLDEST && combined.size < 12 && combined.size < finalTotal) {
-                    app.apiClient.fetchUpVideos(upState.mid, 2, upState.sortOrder.apiKey, finalTotal).onSuccess { (more, t2) ->
+                    app.apiClient.fetchUpVideos(upState.mid, 2, reqOrder, finalTotal).onSuccess { (more, t2) ->
                         finalTotal = maxOf(finalTotal, t2)
                         val seen = combined.map { it.bvid }.toHashSet()
                         val fresh = more.filter { it.bvid !in seen }
@@ -180,7 +195,7 @@ fun OndaUpSpaceScreen(
                 while (focusBvid.isNotBlank() && matchedIdx < 0 && extraTries < 3 && combined.size < finalTotal) {
                     extraTries++
                     val nextP = curPage + 1
-                    val moreRes = app.apiClient.fetchUpVideos(upState.mid, nextP, upState.sortOrder.apiKey, finalTotal).getOrNull() ?: break
+                    val moreRes = app.apiClient.fetchUpVideos(upState.mid, nextP, reqOrder, finalTotal).getOrNull() ?: break
                     val (more, tNext) = moreRes
                     finalTotal = maxOf(finalTotal, tNext)
                     val seen = combined.map { it.bvid }.toHashSet()
@@ -223,25 +238,37 @@ fun OndaUpSpaceScreen(
 
     fun loadMore() {
         if (upState.loading || upState.loadingMore || !upState.hasMore) return
-        upState.loadingMore = true
-        val next = upState.page + 1
+        val reqSortKey = sortKey
         val curOrder = upState.sortOrder.apiKey
-        scope.launch {
+        val next = upState.page + 1
+        upState.loadingMore = true
+        loadMoreErr = null
+        loadMoreJob[0]?.cancel()
+        loadMoreJob[0] = scope.launch {
             try {
-                app.apiClient.fetchUpVideos(upState.mid, next, curOrder, upState.totalCount).onSuccess { (more, total) ->
-                    upState.totalCount = maxOf(upState.totalCount, total)
-                    val seen = upState.videos.map { it.bvid }.toHashSet()
-                    val fresh = more.filter { it.bvid !in seen }
-                    if (fresh.isNotEmpty()) {
-                        upState.videos = upState.videos + fresh
-                        upState.page = next
-                        upState.hasMore = upState.videos.size < upState.totalCount
-                    } else {
-                        upState.hasMore = false
+                app.apiClient.fetchUpVideos(upState.mid, next, curOrder, upState.totalCount)
+                    .onSuccess { (more, total) ->
+                        if (upState.loadedSortKey != reqSortKey || upState.sortOrder.apiKey != curOrder) return@onSuccess
+                        upState.totalCount = maxOf(upState.totalCount, total)
+                        val seen = upState.videos.map { it.bvid }.toHashSet()
+                        val fresh = more.filter { it.bvid !in seen }
+                        if (fresh.isNotEmpty()) {
+                            upState.videos = upState.videos + fresh
+                            upState.page = next
+                            upState.hasMore = upState.videos.size < upState.totalCount
+                        } else {
+                            upState.hasMore = false
+                        }
                     }
-                }
+                    .onFailure { e ->
+                        if (upState.loadedSortKey == reqSortKey && upState.sortOrder.apiKey == curOrder) {
+                            loadMoreErr = e.message ?: "加载更多失败，按确认重试"
+                        }
+                    }
             } finally {
-                upState.loadingMore = false
+                if (upState.loadedSortKey == reqSortKey && upState.sortOrder.apiKey == curOrder) {
+                    upState.loadingMore = false
+                }
             }
         }
     }
@@ -253,12 +280,14 @@ fun OndaUpSpaceScreen(
             total > 0 && last >= total - 8
         }
     }
-    LaunchedEffect(nearBottom, upState.videos.size) { if (nearBottom) loadMore() }
+    LaunchedEffect(sortKey, nearBottom, upState.videos.size, loadMoreErr) {
+        if (nearBottom && loadMoreErr == null) loadMore()
+    }
 
     Column(
         Modifier.fillMaxSize().background(p.background)
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_MENU) {
+                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_MENU) {
                     jumpToSortBar(); true
                 } else false
             }
@@ -268,6 +297,7 @@ fun OndaUpSpaceScreen(
         // Mobile-inspired rich UP Space Profile Header
         Row(
             Modifier.fillMaxWidth()
+                .onFocusChanged { if (it.hasFocus) inVideoGrid = false }
                 .shadow(if (p.isDark) 0.dp else 4.dp, RoundedCornerShape(20.dp))
                 .background(p.surface, RoundedCornerShape(20.dp))
                 .border(1.dp, p.border, RoundedCornerShape(20.dp))
@@ -275,11 +305,24 @@ fun OndaUpSpaceScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            AsyncImage(
-                model = remember(upState.profile?.faceUrl) { ImageRequest.Builder(ctx).data(upState.profile?.faceUrl.orEmpty()).size(144, 144).bitmapConfig(Bitmap.Config.RGB_565).crossfade(false).build() },
-                contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.size(54.dp).clip(CircleShape).background(p.surfaceElevated).border(2.5.dp, p.pink, CircleShape)
-            )
+            val avatarUrl = upState.profile?.faceUrl.orEmpty()
+            if (avatarUrl.isNotBlank()) {
+                AsyncImage(
+                    model = remember(avatarUrl) { ImageRequest.Builder(ctx).data(avatarUrl).size(144, 144).bitmapConfig(Bitmap.Config.ARGB_8888).crossfade(false).build() },
+                    contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(54.dp).clip(CircleShape).background(p.surfaceElevated).border(2.5.dp, p.pink, CircleShape)
+                )
+            } else {
+                Box(
+                    Modifier.size(54.dp).clip(CircleShape).background(p.surfaceElevated).border(2.5.dp, p.pink, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        (upState.profile?.name ?: initialName).take(1).ifBlank { "U" },
+                        color = p.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(upState.profile?.name ?: initialName.ifBlank { "UP 主空间" }, color = p.textPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold)
@@ -314,6 +357,7 @@ fun OndaUpSpaceScreen(
         Row(
             Modifier
                 .fillMaxWidth()
+                .onFocusChanged { if (it.hasFocus) inVideoGrid = false }
                 .graphicsLayer {
                     val s = 1f + 0.016f * sortPulse
                     scaleX = s
@@ -331,7 +375,7 @@ fun OndaUpSpaceScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("投稿排序：", color = p.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            UpSortOrder.values().forEachIndexed { sIdx, order ->
+            UpSortOrder.entries.forEachIndexed { sIdx, order ->
                 OndaFocusPill(order.label, active = (upState.sortOrder == order), modifier = Modifier.focusRequester(sortRequesters[sIdx])) {
                     if (upState.sortOrder != order) {
                         upState.sortOrder = order
@@ -356,7 +400,12 @@ fun OndaUpSpaceScreen(
 
         when {
             upState.loading && upState.videos.isEmpty() -> OndaSkeletonGrid()
-            !upState.err.isNullOrBlank() && upState.videos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(upState.err!!, color = p.textSecondary, fontSize = 15.sp) }
+            !upState.err.isNullOrBlank() && upState.videos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(upState.err!!, color = p.textSecondary, fontSize = 15.sp)
+                    OndaFocusPill("重试", active = true) { retryNonce++ }
+                }
+            }
             else -> {
                 LazyVerticalGrid(
                     state = upState.gridState,
@@ -378,7 +427,7 @@ fun OndaUpSpaceScreen(
                                 .onFocusChanged { f = it.isFocused; if (it.isFocused) inVideoGrid = true }
                                 .focusable()
                                 .onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                         upState.lastClickedIndex = idx
                                         onOpenPlayer(upState.videos, idx)
                                         true
@@ -396,7 +445,7 @@ fun OndaUpSpaceScreen(
                                     model = coverReq,
                                     contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
                                 )
-                                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(36.dp).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB000000)))))
+                                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(36.dp).background(UpCardBottomScrim))
                                 OndaVideoStatBar(
                                     viewCount = card.viewCount,
                                     danmakuCount = card.danmakuCount,
@@ -411,10 +460,10 @@ fun OndaUpSpaceScreen(
                         }
                     }
                     if (upState.hasMore) {
-                        item(span = { GridItemSpan(4) }) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "up_load_more") {
                             Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                                 if (upState.loadingMore) Text("正在加载更多投稿...", color = p.pink, fontSize = 13.sp)
-                                else OndaFocusPill("加载更多投稿") { loadMore() }
+                                else OndaFocusPill(loadMoreErr ?: "加载更多投稿") { loadMore() }
                             }
                         }
                     }
@@ -424,8 +473,10 @@ fun OndaUpSpaceScreen(
     }
 }
 
+private val UpCardBottomScrim = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB000000)))
+
 private fun formatUpStat(v: Long): String = when {
-    v >= 100_000_000L -> "%.1f亿".format(v / 100_000_000.0)
-    v >= 10_000L -> "%.1f万".format(v / 10_000.0)
+    v >= 100_000_000L -> String.format(java.util.Locale.US, "%.1f亿", v / 100_000_000.0)
+    v >= 10_000L -> String.format(java.util.Locale.US, "%.1f万", v / 10_000.0)
     else -> v.toString()
 }

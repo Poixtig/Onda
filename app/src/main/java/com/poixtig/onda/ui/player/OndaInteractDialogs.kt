@@ -85,11 +85,26 @@ fun OndaCoinDialog(
                     subtitle = "表达支持",
                     modifier = Modifier.weight(1f).focusRequester(firstFocus)
                 ) { onConfirm(1, alsoLike) }
-                CoinChoiceCard(
-                    title = "投 2 枚硬币",
-                    subtitle = "超级认可",
-                    modifier = Modifier.weight(1f)
-                ) { onConfirm(2, alsoLike) }
+                if (currentCoins < 1) {
+                    CoinChoiceCard(
+                        title = "投 2 枚硬币",
+                        subtitle = "超级认可",
+                        modifier = Modifier.weight(1f)
+                    ) { onConfirm(2, alsoLike) }
+                } else {
+                    Box(
+                        Modifier.weight(1f)
+                            .background(Color(0x0DFFFFFF), RoundedCornerShape(14.dp))
+                            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
+                            .padding(vertical = 18.dp, horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("投 2 枚硬币", color = Color(0x55FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("最多再投 1 枚", color = Color(0x44FFFFFF), fontSize = 12.sp)
+                        }
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth().focusProperties { down = FocusRequester.Cancel }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 OndaFocusPill(
@@ -113,7 +128,7 @@ private fun CoinChoiceCard(title: String, subtitle: String, modifier: Modifier =
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                     onClick(); true
                 } else false
             }
@@ -146,10 +161,12 @@ fun OndaFavPickerDialog(
     var selected by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var loading by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
-    var err by remember { mutableStateOf<String?>(null) }
+    var loadErr by remember { mutableStateOf<String?>(null) }
+    var saveErr by remember { mutableStateOf<String?>(null) }
+    var retryNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(aid) {
-        loading = true; err = null
+    LaunchedEffect(aid, retryNonce) {
+        loading = true; loadErr = null; saveErr = null
         app.apiClient.fetchFavFoldersForVideo(aid)
             .onSuccess { list ->
                 folders = list
@@ -157,7 +174,7 @@ fun OndaFavPickerDialog(
                 initialSelected = init
                 selected = init
             }
-            .onFailure { err = it.message ?: "获取收藏夹失败" }
+            .onFailure { loadErr = it.message ?: "获取收藏夹失败" }
         loading = false
         delay(60)
         if (folders.isNotEmpty()) runCatching { firstFocus.requestFocus() }
@@ -165,21 +182,22 @@ fun OndaFavPickerDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+        onDismissRequest = { if (!saving) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, dismissOnBackPress = !saving)
     ) {
     Box(
         Modifier.fillMaxSize()
             .background(Color(0xB805060A))
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                    onDismiss(); true
+                    if (!saving) onDismiss()
+                    true
                 } else false
             },
         contentAlignment = Alignment.Center
     ) {
         Column(
-            Modifier.width(460.dp).heightIn(max = 420.dp)
+            Modifier.width(460.dp).heightIn(max = 440.dp)
                 .background(Color(0xF5161922), RoundedCornerShape(20.dp))
                 .border(1.dp, Color(0x2AFFFFFF), RoundedCornerShape(20.dp))
                 .padding(22.dp),
@@ -195,8 +213,11 @@ fun OndaFavPickerDialog(
                 loading -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
                     OndaInlineWaveLoader("正在拉取收藏夹列表")
                 }
-                !err.isNullOrBlank() -> Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
-                    Text(err!!, color = Color(0xCCFFFFFF), fontSize = 14.sp)
+                !loadErr.isNullOrBlank() -> Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(loadErr!!, color = Color(0xCCFFFFFF), fontSize = 14.sp)
+                        OndaFocusPill("重试", active = true) { retryNonce++ }
+                    }
                 }
                 folders.isEmpty() -> Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
                     Text("暂无可用收藏夹", color = Color(0xBBFFFFFF), fontSize = 14.sp)
@@ -215,8 +236,11 @@ fun OndaFavPickerDialog(
                                     .onFocusChanged { focused = it.isFocused }
                                     .focusable()
                                     .onPreviewKeyEvent { ev ->
-                                        if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
-                                            selected = if (checked) selected - f.id else selected + f.id
+                                        if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                                            if (!saving) {
+                                                saveErr = null
+                                                selected = if (checked) selected - f.id else selected + f.id
+                                            }
                                             true
                                         } else false
                                     }
@@ -237,8 +261,12 @@ fun OndaFavPickerDialog(
                 }
             }
 
+            if (!saveErr.isNullOrBlank()) {
+                Text(saveErr!!, color = Color(0xFFFF8A8A), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+
             Row(Modifier.fillMaxWidth().focusProperties { down = FocusRequester.Cancel }, horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                OndaFocusPill("取消", modifier = Modifier.focusRequester(cancelFocus)) { onDismiss() }
+                OndaFocusPill("取消", modifier = Modifier.focusRequester(cancelFocus)) { if (!saving) onDismiss() }
                 Spacer(Modifier.width(10.dp))
                 if (folders.isNotEmpty()) {
                     OndaFocusPill(if (saving) "保存中..." else "确认保存", active = true) {
@@ -250,6 +278,7 @@ fun OndaFavPickerDialog(
                             return@OndaFocusPill
                         }
                         saving = true
+                        saveErr = null
                         scope.launch {
                             app.apiClient.updateVideoFavorites(aid, addIds, delIds)
                                 .onSuccess {
@@ -262,7 +291,7 @@ fun OndaFavPickerDialog(
                                     onSaved(nowFav, msg)
                                 }
                                 .onFailure { e ->
-                                    err = e.message ?: "保存收藏失败"
+                                    saveErr = e.message ?: "保存收藏失败，请重试"
                                     saving = false
                                 }
                         }

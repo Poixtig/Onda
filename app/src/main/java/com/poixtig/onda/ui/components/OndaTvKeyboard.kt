@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +97,10 @@ internal fun OndaTvKeyboardPanel(
 ) {
     val p = LocalOndaPalette.current
     val fullKeyFirstFocus = remember { FocusRequester() }
+    val curQuery by rememberUpdatedState(query)
+    val curOnQueryChange by rememberUpdatedState(onQueryChange)
+    val curOnDoSearch by rememberUpdatedState(onDoSearch)
+    val curOnExitIme by rememberUpdatedState(onExitIme)
 
     Box(
         Modifier.fillMaxHeight().fillMaxWidth(0.37f)
@@ -127,10 +132,11 @@ internal fun OndaTvKeyboardPanel(
                     AndroidView(
                         factory = { c ->
                             android.widget.EditText(c).apply {
-                                setText(query)
+                                setText(curQuery)
                                 setSelection(text?.length ?: 0)
                                 hint = "输入关键词，按搜索/回车开始"
                                 setSingleLine(true)
+                                filters = arrayOf(android.text.InputFilter.LengthFilter(32))
                                 textSize = 14f
                                 setTextColor(if (isDarkTheme) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#141518"))
                                 setHintTextColor(android.graphics.Color.parseColor("#8892A4"))
@@ -143,7 +149,7 @@ internal fun OndaTvKeyboardPanel(
                                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                                         val v = s?.toString().orEmpty().take(32)
-                                        if (v != query) onQueryChange(v)
+                                        if (v != curQuery) curOnQueryChange(v)
                                     }
                                     override fun afterTextChanged(s: android.text.Editable?) {}
                                 })
@@ -152,12 +158,12 @@ internal fun OndaTvKeyboardPanel(
                                         actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE ||
                                         (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
                                     ) {
-                                        onDoSearch(text?.toString()); true
+                                        curOnDoSearch(text?.toString()); true
                                     } else false
                                 }
                                 setOnKeyListener { _, keyCode, event ->
                                     if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                                        onExitIme(); true
+                                        curOnExitIme(); true
                                     } else false
                                 }
                                 post {
@@ -185,7 +191,7 @@ internal fun OndaTvKeyboardPanel(
                         .onFocusChanged { boxFocused = it.isFocused }
                         .focusable()
                         .onPreviewKeyEvent { ev ->
-                            if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                            if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                                 onEnterIme(); true
                             } else false
                         }
@@ -331,23 +337,25 @@ internal fun OndaTvKeyboardPanel(
                     .focusable()
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown) {
-                            val picked = when (ev.nativeKeyEvent.keyCode) {
-                                KeyEvent.KEYCODE_DPAD_UP -> lUp
-                                KeyEvent.KEYCODE_DPAD_LEFT -> lLeft
-                                KeyEvent.KEYCODE_DPAD_RIGHT -> lRight
-                                KeyEvent.KEYCODE_DPAD_DOWN -> lDown
-                                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> digit
-                                KeyEvent.KEYCODE_BACK -> {
+                            if (ev.nativeKeyEvent.repeatCount == 0) {
+                                val picked = when (ev.nativeKeyEvent.keyCode) {
+                                    KeyEvent.KEYCODE_DPAD_UP -> lUp
+                                    KeyEvent.KEYCODE_DPAD_LEFT -> lLeft
+                                    KeyEvent.KEYCODE_DPAD_RIGHT -> lRight
+                                    KeyEvent.KEYCODE_DPAD_DOWN -> lDown
+                                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> digit
+                                    KeyEvent.KEYCODE_BACK -> {
+                                        runCatching { nineKeyFocusMap[digit]?.requestFocus() }
+                                        onCloseCrossWheel()
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    else -> ""
+                                }
+                                if (picked.isNotBlank()) {
+                                    if (query.length < 32) onQueryChange(query + picked)
                                     runCatching { nineKeyFocusMap[digit]?.requestFocus() }
                                     onCloseCrossWheel()
-                                    return@onPreviewKeyEvent true
                                 }
-                                else -> ""
-                            }
-                            if (picked.isNotBlank()) {
-                                if (query.length < 32) onQueryChange(query + picked)
-                                runCatching { nineKeyFocusMap[digit]?.requestFocus() }
-                                onCloseCrossWheel()
                             }
                             true
                         } else false
@@ -417,7 +425,7 @@ private fun OndaTvOsKeyCap(
             .background(if (focused) (if (isDark) Color(0xFFEBEBF0) else Color(0xFF0095D4)) else if (isDark) Color(0x16FFFFFF) else Color(0x14000000), RoundedCornerShape(10.dp))
             .onFocusChanged { focused = it.isFocused }.focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                     onClick(); true
                 } else false
             },
@@ -458,7 +466,7 @@ private fun OndaCandidateChip(word: String, isDark: Boolean, onClick: () -> Unit
             .background(if (focused) (if (isDark) Color(0xFFEBEBF0) else Color(0xFF0095D4)) else if (isDark) Color(0x24FFFFFF) else Color(0x18000000), RoundedCornerShape(999.dp))
             .onFocusChanged { focused = it.isFocused }.focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 && (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER)) {
                     onClick(); true
                 } else false
             }

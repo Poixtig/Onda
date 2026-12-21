@@ -11,14 +11,20 @@ object BiliWbiSigner {
         22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52
     )
 
-    @Volatile private var mixinKey: String = ""
-    @Volatile private var updatedAtMs: Long = 0L
+    private val FILTER_REGEX = Regex("[!'()*]")
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+    private data class KeySnapshot(val mixinKey: String, val updatedAtMs: Long)
+    private val EMPTY = KeySnapshot("", 0L)
 
-    fun hasValidKey(): Boolean = mixinKey.length == 32 && (System.currentTimeMillis() - updatedAtMs) < 6L * 3600_000L
+    @Volatile private var snapshot: KeySnapshot = EMPTY
+
+    fun hasValidKey(): Boolean {
+        val s = snapshot
+        return s.mixinKey.length == 32 && (System.currentTimeMillis() - s.updatedAtMs) < 6L * 3600_000L
+    }
 
     fun invalidate() {
-        mixinKey = ""
-        updatedAtMs = 0L
+        snapshot = EMPTY
     }
 
     fun updateKeys(imgUrl: String, subUrl: String) {
@@ -30,27 +36,33 @@ object BiliWbiSigner {
         for (i in 0 until 32) {
             sb.append(raw[MIXIN_KEY_ENC_TAB[i]])
         }
-        mixinKey = sb.toString()
-        updatedAtMs = System.currentTimeMillis()
+        snapshot = KeySnapshot(sb.toString(), System.currentTimeMillis())
     }
 
-    fun signQuery(params: Map<String, String>): String {
-        val sorted = params.toMutableMap()
-        sorted["wts"] = (System.currentTimeMillis() / 1000L).toString()
-        val encodedPairs = sorted.toSortedMap().entries.joinToString("&") { (k, v) ->
-            val cleanV = v.replace(Regex("[!'()*]"), "")
+    fun signQuery(params: Map<String, String>, nowSec: Long = System.currentTimeMillis() / 1000L): String {
+        val sorted = params.toSortedMap()
+        sorted["wts"] = nowSec.toString()
+        val encodedPairs = sorted.entries.joinToString("&") { (k, v) ->
+            val cleanV = FILTER_REGEX.replace(v, "")
             "${encode(k)}=${encode(cleanV)}"
         }
-        val key = mixinKey
+        val key = snapshot.mixinKey
         if (key.length != 32) return encodedPairs
         val wRid = md5(encodedPairs + key)
         return "$encodedPairs&w_rid=$wRid"
     }
 
-    private fun encode(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    private fun encode(s: String): String =
+        URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("%7E", "~")
 
     private fun md5(input: String): String {
         val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
     }
 }

@@ -13,7 +13,7 @@ data class OndaPalette(
     val surface: Color,
     val surfaceElevated: Color,
     val glassNav: Color,
-    /** Dynamic primary brand accent: Sky Blue (#00AEEC) in Light Mode, Sakura Pink (#FB7299) in Dark Mode. */
+    /** Dynamic primary brand accent: Sky Blue (#0095D4) in Light Mode, Sakura Pink (#FB7299) in Dark Mode. */
     val pink: Color,
     val blue: Color,
     val accent: Color,

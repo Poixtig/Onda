@@ -375,11 +375,198 @@ class OndaCoreUnitTest {
         assertFalse(OndaCdnHealthTracker.isExpiredHttpError("status 4030 custom error"))
     }
 
+    @org.junit.After
+    fun tearDown() {
+        OndaCdnHealthTracker.reset()
+        BiliWbiSigner.invalidate()
+    }
+
     @Test
     fun shortSeekStepScalesWithVideoDuration() {
         assertEquals(2_000L, com.poixtig.onda.ui.player.OndaPlayerUiState.shortSeekStepMs(3L * 60_000L))
         assertEquals(5_000L, com.poixtig.onda.ui.player.OndaPlayerUiState.shortSeekStepMs(12L * 60_000L))
         assertEquals(10_000L, com.poixtig.onda.ui.player.OndaPlayerUiState.shortSeekStepMs(60L * 60_000L))
         assertEquals(15_000L, com.poixtig.onda.ui.player.OndaPlayerUiState.shortSeekStepMs(150L * 60_000L))
+    }
+
+    @Test
+    fun danmakuProtobufDecoderHandlesHappyPathTruncatedAndOverflowLengths() {
+        fun varintBytes(v: Long): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            var x = v
+            while (true) {
+                if ((x and 0x7FL.inv()) == 0L) {
+                    out.write(x.toInt())
+                    break
+                } else {
+                    out.write(((x and 0x7FL) or 0x80L).toInt())
+                    x = x ushr 7
+                }
+            }
+            return out.toByteArray()
+        }
+        val textBytes = "你好弹幕".toByteArray(Charsets.UTF_8)
+        val elem = java.io.ByteArrayOutputStream().apply {
+            write(0x08); write(varintBytes(42L)) // field 1: id
+            write(0x10); write(varintBytes(15_000L)) // field 2: progressMs
+            write(0x18); write(varintBytes(1L)) // field 3: mode
+            write(0x28); write(varintBytes(0xFF00AA)) // field 5: color
+            write(0x3A); write(varintBytes(textBytes.size.toLong())); write(textBytes) // field 7: content
+            write(0x48); write(varintBytes(8L)) // field 9: weight
+        }.toByteArray()
+        val msg = java.io.ByteArrayOutputStream().apply {
+            write(0x0A); write(varintBytes(elem.size.toLong())); write(elem)
+        }.toByteArray()
+        val decoded = com.poixtig.onda.player.BiliDanmakuRepo.decodeDmSegReply(msg)
+        assertEquals(1, decoded.size)
+        assertEquals(42L, decoded[0].id)
+        assertEquals(15_000L, decoded[0].progressMs)
+        assertEquals("你好弹幕", decoded[0].content)
+        assertEquals(8, decoded[0].weight)
+
+        // Truncated varint & huge overflow length must safely stop without crashing
+        assertTrue(com.poixtig.onda.player.BiliDanmakuRepo.decodeDmSegReply(byteArrayOf(0x0A, 0x80.toByte())).isEmpty())
+        val overflowMsg = byteArrayOf(0x0A, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x07)
+        assertTrue(com.poixtig.onda.player.BiliDanmakuRepo.decodeDmSegReply(overflowMsg).isEmpty())
+        val negLenMsg = byteArrayOf(0x0A, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x01)
+        assertTrue(com.poixtig.onda.player.BiliDanmakuRepo.decodeDmSegReply(negLenMsg).isEmpty())
+    }
+
+    @Test
+    fun danmakuTimelineMergeKeepsImminentItemsOverTail() {
+        val fresh = (0L..29L).map { i ->
+            com.poixtig.onda.player.BiliDanmakuElem(i + 1L, 100_000L + i * 1_000L, 1, 0xFFFFFF, "dm$i", 5)
+        }
+        val merged = com.poixtig.onda.player.BiliDanmakuRepo.mergeAndPruneTimeline(emptyList(), fresh, nowMs = 100_000L, maxItems = 10)
+        assertEquals(10, merged.size)
+        assertEquals(1L, merged.first().id)
+        assertEquals(10L, merged.last().id)
+    }
+
+    @Test
+    fun liveDanmakuInflateAndOverflowPacketGuardsWorkSafely() {
+        // Overflow packetLen (0x7FFFFFFF) must not throw or hang
+        val badHeader = java.nio.ByteBuffer.allocate(16).apply {
+            putInt(Int.MAX_VALUE)
+            putShort(16)
+            putShort(0)
+            putInt(5)
+            putInt(1)
+        }.array()
+        assertTrue(BiliLiveDanmakuClient.extractJsonPayloads(badHeader).isEmpty())
+
+        // Corrupt zlib returns null
+        assertNull(BiliLiveDanmakuClient.inflateZlib(byteArrayOf(0x78, 0x9C.toByte(), 0x01, 0x02, 0x03)))
+
+        // Oversized (>4 MB) compressed payload is rejected
+        val bigZeros = ByteArray(4 * 1024 * 1024 + 1024)
+        val deflater = java.util.zip.Deflater()
+        deflater.setInput(bigZeros)
+        deflater.finish()
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        while (!deflater.finished()) {
+            val n = deflater.deflate(buf)
+            if (n > 0) out.write(buf, 0, n)
+        }
+        deflater.end()
+        assertNull(BiliLiveDanmakuClient.inflateZlib(out.toByteArray()))
+    }
+
+    @Test
+    fun webMaskColorHelpersRecognizeHexNamedAndRgbFormats() {
+        assertTrue(com.poixtig.onda.player.BiliWebMaskSession.isWhiteFill("#fff"))
+        assertTrue(com.poixtig.onda.player.BiliWebMaskSession.isWhiteFill(" #FFFFFF "))
+        assertTrue(com.poixtig.onda.player.BiliWebMaskSession.isWhiteFill("white"))
+        assertTrue(com.poixtig.onda.player.BiliWebMaskSession.isWhiteFill("rgb( 255 , 255 , 255 )"))
+        assertFalse(com.poixtig.onda.player.BiliWebMaskSession.isWhiteFill("rgb(254, 255, 255)"))
+
+        assertTrue(com.poixtig.onda.player.BiliWebMaskSession.isBlackFill("#000"))
+        assertTrue(com.poixtig.onda.player.BiliWebMaskSession.isBlackFill("#000000"))
+        assertTrue(com.poixtig.onda.player.BiliWebMaskSession.isBlackFill("black"))
+        assertTrue(com.poixtig.onda.player.BiliWebMaskSession.isBlackFill("rgb(0,0,0)"))
+        assertFalse(com.poixtig.onda.player.BiliWebMaskSession.isBlackFill("#111"))
+    }
+
+    @Test
+    fun wbiSignerMatchesKnownMd5AndStripsForbiddenChars() {
+        BiliWbiSigner.updateKeys(
+            "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png",
+            "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"
+        )
+        // Official Bilibili WBI keys yield mixinKey=ea1db124af3c7062474693fa704f4ff8 -> w_rid=6149fdadf571698ca7e6a567265cd0ee
+        val q = BiliWbiSigner.signQuery(mapOf("foo" to "114", "bar" to "514", "baz" to "1919810"), nowSec = 1702204169L)
+        assertEquals("bar=514&baz=1919810&foo=114&wts=1702204169&w_rid=6149fdadf571698ca7e6a567265cd0ee", q)
+
+        val stripped = BiliWbiSigner.signQuery(mapOf("q" to "a b~c!'()*"), nowSec = 1702204169L)
+        assertTrue(stripped.contains("q=a%20b~c&"))
+    }
+
+    @Test
+    fun cleanHtmlTextAndParseCountTextHandleEntitiesAndTraditionalUnits() {
+        assertEquals("A <B> & \"C\" 'D'", com.poixtig.onda.data.api.BiliApiClient.cleanHtmlText("<em>A</em> &lt;B&gt; &amp; &quot;C&quot; &#39;D&#39;"))
+        assertEquals(11_500L, com.poixtig.onda.data.api.BiliApiClient.parseCountText("1.15万"))
+        assertEquals(25_000L, com.poixtig.onda.data.api.BiliApiClient.parseCountText("2.5萬"))
+        assertEquals(300_000_000L, com.poixtig.onda.data.api.BiliApiClient.parseCountText("3億"))
+    }
+
+    @Test
+    fun subtitleBinarySearchHandlesOverlappingCues() {
+        val cues = listOf(
+            BiliSubtitleCue(1_000L, 5_000L, "长句"),
+            BiliSubtitleCue(2_000L, 3_000L, "短叠加句"),
+            BiliSubtitleCue(6_000L, 8_000L, "后续句")
+        )
+        assertEquals("长句", BiliPlayerExtras.findActiveCue(cues, 1_500L))
+        assertTrue(BiliPlayerExtras.findActiveCue(cues, 2_500L) != null)
+        assertEquals("后续句", BiliPlayerExtras.findActiveCue(cues, 7_000L))
+    }
+
+    @Test
+    fun dlnaCastHelpersValidateUrisTagsXmlAndTimestamps() {
+        assertTrue(com.poixtig.onda.cast.OndaDlnaCastReceiver.isAllowedMediaUri("https://example.com/video.mp4"))
+        assertTrue(com.poixtig.onda.cast.OndaDlnaCastReceiver.isAllowedMediaUri("http://192.168.1.5:8080/a.m3u8"))
+        assertFalse(com.poixtig.onda.cast.OndaDlnaCastReceiver.isAllowedMediaUri("file:///etc/passwd"))
+        assertFalse(com.poixtig.onda.cast.OndaDlnaCastReceiver.isAllowedMediaUri("javascript:alert(1)"))
+
+        assertEquals("SetAVTransportURIResponse", com.poixtig.onda.cast.OndaDlnaCastReceiver.sanitizeSoapTagName("SetAVTransportURI"))
+        assertEquals("ActionResponse", com.poixtig.onda.cast.OndaDlnaCastReceiver.sanitizeSoapTagName("GetPositionInfo<script>"))
+        assertEquals("http://a?x=1&y=2", com.poixtig.onda.cast.OndaDlnaCastReceiver.unescapeXml("http://a?x=1&amp;y=2"))
+        assertEquals("a&lt;b&gt;&amp;c", com.poixtig.onda.cast.OndaDlnaCastReceiver.escapeXml("a<b>&c"))
+        assertEquals(3_723_000L, com.poixtig.onda.cast.OndaDlnaCastReceiver.parseHmsToMs("01:02:03"))
+        assertEquals(0L, com.poixtig.onda.cast.OndaDlnaCastReceiver.parseHmsToMs("00:00:00"))
+        assertEquals(-1L, com.poixtig.onda.cast.OndaDlnaCastReceiver.parseHmsToMs("invalid"))
+    }
+
+    @Test
+    fun lanLogServerParsesQueriesEnforcesTokenAndRejectsUnsupportedMethods() {
+        val params = com.poixtig.onda.diag.OndaLanLogServer.parseQueryParams("t=abc&q=%E7%95%AA%E5%89%A7+%E6%B5%8B%E8%AF%95")
+        assertEquals("abc", params["t"])
+        assertEquals("番剧 测试", params["q"])
+
+        var receivedKw = ""
+        val forbidden = com.poixtig.onda.diag.OndaLanLogServer.handleRoute("GET", "/api/search", "t=wrong&q=hi", "secret", { receivedKw = it })
+        assertTrue(forbidden.status.startsWith("403"))
+        assertEquals("", receivedKw)
+
+        val ok = com.poixtig.onda.diag.OndaLanLogServer.handleRoute("GET", "/api/search", "t=secret&q=hello", "secret", { receivedKw = it })
+        assertTrue(ok.status.startsWith("200"))
+        assertEquals("hello", receivedKw)
+
+        val head = com.poixtig.onda.diag.OndaLanLogServer.handleRoute("HEAD", "/download", "", "secret", null) { "report-body" }
+        assertTrue(head.status.startsWith("200"))
+        assertEquals("report-body", head.bodyBytes.toString(Charsets.UTF_8))
+
+        val post = com.poixtig.onda.diag.OndaLanLogServer.handleRoute("POST", "/api/search", "t=secret&q=hi", "secret", null)
+        assertTrue(post.status.startsWith("405"))
+    }
+
+    @Test
+    fun updaterOnlyTrustsOfficialReleaseApkUrls() {
+        assertTrue(com.poixtig.onda.update.OndaUpdater.isTrustedApkUrl("https://github.com/Poixtig/Onda/releases/download/v1.0.32/Onda-v1.0.32.apk"))
+        assertTrue(com.poixtig.onda.update.OndaUpdater.isTrustedApkUrl("https://objects.githubusercontent.com/github-production-release-asset/123/Onda.apk"))
+        assertFalse(com.poixtig.onda.update.OndaUpdater.isTrustedApkUrl("http://github.com/Poixtig/Onda/releases/download/v1.0.32/Onda.apk"))
+        assertFalse(com.poixtig.onda.update.OndaUpdater.isTrustedApkUrl("https://evil.example/Onda.apk"))
+        assertFalse(com.poixtig.onda.update.OndaUpdater.isTrustedApkUrl("https://github.com/Poixtig/Onda/releases/download/v1.0.32/readme.txt"))
     }
 }

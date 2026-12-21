@@ -56,7 +56,7 @@ internal fun BoxScope.OndaPlayerBottomSeekBar(
 ) {
     val p = LocalOndaPalette.current
     AnimatedVisibility(
-        visible = ui.seekBarVisible && ui.seekPreviewMs < 0L && !ui.pausedBarVisible && !ui.menuDrawerOpen && !ui.detailSheetOpen,
+        visible = ui.seekBarVisible && !ui.pausedBarVisible && !ui.menuDrawerOpen && !ui.detailSheetOpen,
         enter = fadeIn(tween(160, easing = FastOutSlowInEasing)) + slideInVertically(tween(160, easing = FastOutSlowInEasing)) { it / 4 },
         exit = fadeOut(tween(120, easing = FastOutSlowInEasing)) + slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { it / 4 },
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -155,6 +155,8 @@ internal fun BoxScope.OndaLiveWaterfallOverlay(
     }
 }
 
+private val SubtitleTextShadow = Shadow(Color(0xE6000000), Offset(0f, 1.5f), 5f)
+
 @Composable
 internal fun BoxScope.OndaSubtitleOverlay(
     ui: OndaPlayerUiState,
@@ -165,10 +167,9 @@ internal fun BoxScope.OndaSubtitleOverlay(
     if (settings.subtitleEnabled && !subText.isNullOrBlank() && curCard?.isLive != true &&
         !ui.menuDrawerOpen && !ui.detailSheetOpen && !ui.commentDrawerOpen) {
         val subPadBottom = if (ui.pausedBarVisible) 142.dp else if (ui.seekBarVisible) 112.dp else 28.dp
-        val subShadow = Shadow(Color(0xE6000000), Offset(0f, 1.5f), 5f)
         Box(
             Modifier.align(Alignment.BottomCenter)
-                .padding(horizontal = 64.dp, vertical = subPadBottom)
+                .padding(start = 64.dp, end = 64.dp, bottom = subPadBottom)
                 .background(Color(0x88000000), RoundedCornerShape(8.dp))
                 .padding(horizontal = 14.dp, vertical = 6.dp),
         ) {
@@ -178,7 +179,7 @@ internal fun BoxScope.OndaSubtitleOverlay(
                 fontSize = (20f * settings.subtitleSizeScale).sp,
                 fontWeight = FontWeight.SemiBold,
                 lineHeight = (26f * settings.subtitleSizeScale).sp,
-                style = TextStyle(shadow = subShadow),
+                style = TextStyle(shadow = SubtitleTextShadow),
             )
         }
     }
@@ -215,26 +216,31 @@ internal fun BoxScope.OndaPlayerStatsHud(
     playerState: OndaPlayerState,
 ) {
     if (settings.showPlayerStats && !ui.pausedBarVisible && !ui.menuDrawerOpen && !ui.detailSheetOpen && !ui.commentDrawerOpen) {
+        val latestStream by rememberUpdatedState(curStream)
+        val latestPlayerState by rememberUpdatedState(playerState)
+        val latestSpeed by rememberUpdatedState(settings.playbackSpeed)
         var statsTxt by remember { mutableStateOf("") }
         LaunchedEffect(curCard?.bvid, curCard?.liveRoomId, settings.showPlayerStats) {
             while (true) {
                 val bps = playerHost.sampleRealtimeSpeed()
                 val spd = when {
-                    bps >= 1_048_576L -> "%.1f MB/s".format(bps / 1_048_576.0)
+                    bps >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB/s", bps / 1_048_576.0)
                     bps >= 1024L -> "${bps / 1024L} KB/s"
                     else -> "0 KB/s"
                 }
                 val host = playerHost.currentHost().ifBlank { "-" }
-                val buf = "%.1fs".format(playerHost.bufferedAheadSec())
-                val qLbl = curStream?.displayLabel ?: "-"
-                statsTxt = "${playerState.videoWidth}×${playerState.videoHeight} · $qLbl · ${settings.playbackSpeed}x\nCDN: $host\n网速: $spd · 缓冲: $buf"
+                val buf = String.format(java.util.Locale.US, "%.1fs", playerHost.bufferedAheadSec())
+                val qLbl = latestStream?.displayLabel ?: "-"
+                val psNow = latestPlayerState
+                statsTxt = "${psNow.videoWidth}×${psNow.videoHeight} · $qLbl · ${latestSpeed}x\nCDN: $host\n网速: $spd · 缓冲: $buf"
                 delay(1_000L)
             }
         }
         if (statsTxt.isNotBlank()) {
+            val topPad = if (ui.showTitleBanner) 108.dp else 24.dp
             Box(
                 Modifier.align(Alignment.TopStart)
-                    .padding(start = 24.dp, top = 24.dp)
+                    .padding(start = 24.dp, top = topPad)
                     .background(Color(0xAA0B0E14), RoundedCornerShape(10.dp))
                     .border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -259,6 +265,7 @@ internal fun OndaSteinChoiceOverlay(
                 .onPreviewKeyEvent { ev ->
                     if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
                         ui.steinChoiceOverlayOpen = false
+                        runCatching { ui.rootFocus.requestFocus() }
                         true
                     } else false
                 },
@@ -299,7 +306,7 @@ internal fun OndaSteinChoiceOverlay(
                                 .onFocusChanged { cf = it.isFocused }
                                 .focusable()
                                 .onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown &&
+                                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0 &&
                                         (ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
                                             ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_ENTER)) {
                                         onSelectChoice(choice)
