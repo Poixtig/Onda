@@ -1,0 +1,32 @@
+# 将核心源码、构建配置与敏感文件排除在 Anthropic Claude Code 上下文索引之外。
+# 范围：仅针对 Claude Code 等 Anthropic 客户端；不影响 Cursor / Windsurf / Cline / Gemini CLI / Antigravity。
+# 一键回滚：sh scripts/rollback-no-claude.sh
+
+# 默认排除全仓内容，再通过下方 ! 规则显式保留合规与声明文件可见
+*
+
+# 核心源码与配置目录（显式标注便于安全审查）
+app/
+gradle/
+build.gradle.kts
+settings.gradle.kts
+gradle.properties
+latest.json
+beta.json
+
+# 敏感文件与签名材料（包括仓库中受跟踪的 onda-signing.jks）
+*.jks
+*.keystore
+*.p12
+keystore.properties
+local.properties
+.env
+.env.*
+*.pem
+*.key
+
+# 保留许可证、说明与拒绝授权声明文件可见
+!LICENSE
+!CLAUDE.md
+!CONTRIBUTING.md
+!README.md

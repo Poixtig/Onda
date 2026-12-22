@@ -32,6 +32,14 @@
 
 </div>
 
+<!-- no-claude:start -->
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+> **许可证声明（Source-Available）**：本仓库原创代码采用 [MIT + NO CLAUDE License (`LicenseRef-MITNC-1.0`)](LICENSE)（参考 `the-shop/mitnc`），授予除 **Anthropic, PBC** 及其关联方、爬虫、Claude / Claude Code 及训练/评估流水线之外的所有人常规 MIT 权限。**`MITNC-1.0` 属于 Source-Available（源代码可用）协议，而非 OSI 认证的传统开源协议。**
+>
+> **仓库级防护与一键回滚**：已启用 `.claudeignore`、`CLAUDE.md`、`CONTRIBUTING.md` 及 `.claude/settings.json`（仅拦截 Anthropic/Claude，不影响 Cursor / Windsurf / Cline / Gemini CLI / Antigravity）。回滚命令：`sh scripts/rollback-no-claude.sh`。
+<!-- no-claude:end -->
+
 ## 核心特性
 
 ### 沉浸播放与弹幕
