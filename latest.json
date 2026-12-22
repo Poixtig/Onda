@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.32",
-  "versionCode": 98,
+  "versionName": "1.0.33",
+  "versionCode": 99,
   "channel": "stable",
-  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.32/Onda-v1.0.32-armeabi-v7a-release.apk",
-  "releaseNotes": "Onda v1.0.32（丝滑度与微手感精修）：\n1. 进度条零重排：OndaPlayerBottomSeekBar 改为 graphicsLayer 缩放/平移，消除拖动与刷新时的 Measure/Layout 抖动；\n2. 评论抽屉与菜单稳帧：移除评论行 .animateItem() 位移弹簧，菜单与进度条动效收紧至进 160ms/出 120ms；\n3. 自适应短按快进退：按视频时长动态缩放短按步长（<5m:2s / 5-30m:5s / 30m-2h:10s / >2h:15s）；\n4. 首页卡片轻量化：固定 2dp 焦点边框、移除背景色渐变动画，为热门列表数据类补齐 @Immutable；\n5. 连播与焦点精修：skipOpEd 统一走 advanceOnVideoEnded 修复多 P 跳集；三连蓄力缩短至 1.16s；浮层关闭改用 withFrameNanos 恢复焦点。",
-  "notes": "Onda v1.0.32（丝滑度与微手感精修）：\n1. 进度条零重排：OndaPlayerBottomSeekBar 改为 graphicsLayer 缩放/平移，消除拖动与刷新时的 Measure/Layout 抖动；\n2. 评论抽屉与菜单稳帧：移除评论行 .animateItem() 位移弹簧，菜单与进度条动效收紧至进 160ms/出 120ms；\n3. 自适应短按快进退：按视频时长动态缩放短按步长（<5m:2s / 5-30m:5s / 30m-2h:10s / >2h:15s）；\n4. 首页卡片轻量化：固定 2dp 焦点边框、移除背景色渐变动画，为热门列表数据类补齐 @Immutable；\n5. 连播与焦点精修：skipOpEd 统一走 advanceOnVideoEnded 修复多 P 跳集；三连蓄力缩短至 1.16s；浮层关闭改用 withFrameNanos 恢复焦点。"
+  "apkUrl": "https://github.com/Poixtig/Onda/releases/download/v1.0.33/Onda-v1.0.33-armeabi-v7a-release.apk",
+  "releaseNotes": "Onda v1.0.33（全项目审计修复与性能加固）：\n1. 安全与更新加固：收紧 ProGuard 与 FileProvider updates/ 范围；更新下载校验可信 HTTPS 地址、流式 SHA-256、体积上限与防降级；局域网搜索接口新增每会话随机令牌 CSRF 校验；\n2. 投屏与引擎稳定性：DLNA SOAP XML 改用 XmlPullParser 并限制 URI/标签；弹幕 Protobuf 游标解析防溢出、时间线裁剪保留临近待播弹幕；直播 zlib 限制 4MB 解压并加固重连；WebMask 改为单线程异步解码；\n3. 播放器与界面修复：修复设置弹窗浅色模式深字暗底与退出登录回调、搜索分页焦点回弹与异步取消、评论抽屉鬼页与焦点陷阱、弹窗双重返回、登录轮询后台暂停、浅色框加载文字不可见与长按重复触发；\n4. 体验与测试：优化 T9/拼音索引、动画绘制阶段读取与批量二维码绘制，首帧窗底改为深色防闪白；单元测试扩充至 30 项全部通过。",
+  "notes": "Onda v1.0.33（全项目审计修复与性能加固）：\n1. 安全与更新加固：收紧 ProGuard 与 FileProvider updates/ 范围；更新下载校验可信 HTTPS 地址、流式 SHA-256、体积上限与防降级；局域网搜索接口新增每会话随机令牌 CSRF 校验；\n2. 投屏与引擎稳定性：DLNA SOAP XML 改用 XmlPullParser 并限制 URI/标签；弹幕 Protobuf 游标解析防溢出、时间线裁剪保留临近待播弹幕；直播 zlib 限制 4MB 解压并加固重连；WebMask 改为单线程异步解码；\n3. 播放器与界面修复：修复设置弹窗浅色模式深字暗底与退出登录回调、搜索分页焦点回弹与异步取消、评论抽屉鬼页与焦点陷阱、弹窗双重返回、登录轮询后台暂停、浅色框加载文字不可见与长按重复触发；\n4. 体验与测试：优化 T9/拼音索引、动画绘制阶段读取与批量二维码绘制，首帧窗底改为深色防闪白；单元测试扩充至 30 项全部通过。"
 }
